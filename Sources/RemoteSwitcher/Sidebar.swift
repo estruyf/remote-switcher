@@ -44,8 +44,15 @@ final class SidebarPanel: NSPanel {
     static let width: CGFloat = 230     // docked left or right
     static let height: CGFloat = 64     // docked top or bottom
     static let gap: CGFloat = 8
+    /// Transparent room around the glass inside the window. The glass casts a soft
+    /// shadow past its edge; a window exactly its size cuts that shadow off, which
+    /// shows as a dark line around the bar and broken corners.
+    static let margin: CGFloat = 20
 
     private(set) var edge: BarEdge = .left
+    /// Set while auto-hiding: windows get the room beside the strip, not beside the
+    /// bar, which opens on top of them.
+    var stripThickness: CGFloat?
 
     init(model: SidebarModel) {
         super.init(contentRect: NSRect(x: 0, y: 0, width: Self.width, height: 600),
@@ -66,7 +73,11 @@ final class SidebarPanel: NSPanel {
             let glass = NSGlassEffectView()
             glass.cornerRadius = 20
             glass.contentView = hosting
-            contentView = glass
+            contentView = insetContainer(glass, margin: Self.margin)
+            // The glass draws its own edge and depth, like the Dock. A window shadow
+            // on top is worked out from the window's shape before the glass has
+            // drawn, and comes out with square corners around the rounded bar.
+            hasShadow = false
         } else {
             let background = NSVisualEffectView()
             background.material = .sidebar
@@ -85,11 +96,21 @@ final class SidebarPanel: NSPanel {
                 hosting.topAnchor.constraint(equalTo: background.topAnchor),
                 hosting.bottomAnchor.constraint(equalTo: background.bottomAnchor),
             ])
-            contentView = background
+            contentView = insetContainer(background, margin: Self.margin)
         }
     }
 
     override var canBecomeKey: Bool { true }
+
+    /// The bar itself: the window minus the transparent margin around it.
+    var barFrame: NSRect { frame.insetBy(dx: Self.margin, dy: Self.margin) }
+
+    /// macOS keeps windows out of the menu bar; apply that to the bar, not to the
+    /// margin around it, which may reach into the menu bar.
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        let bar = frameRect.insetBy(dx: Self.margin, dy: Self.margin)
+        return super.constrainFrameRect(bar, to: screen).insetBy(dx: -Self.margin, dy: -Self.margin)
+    }
 
     /// Puts the bar along one edge of a display.
     func dock(on screen: NSScreen, edge: BarEdge) {
@@ -102,7 +123,19 @@ final class SidebarPanel: NSPanel {
         case .top:    frame = NSRect(x: v.minX + g, y: v.maxY - g - Self.height, width: v.width - 2 * g, height: Self.height)
         case .bottom: frame = NSRect(x: v.minX + g, y: v.minY + g, width: v.width - 2 * g, height: Self.height)
         }
-        setFrame(frame, display: true)
+        setFrame(frame.insetBy(dx: -Self.margin, dy: -Self.margin), display: true)
+    }
+
+    /// Focus mode: the whole width (docked left or right) or height (top or bottom)
+    /// of the display, with the bar out of the way.
+    var fullArea: NSRect {
+        let v = (screen ?? NSScreen.main ?? NSScreen.screens[0]).visibleFrame, g = Self.gap
+        let bar = barFrame
+        switch edge {
+        case .left, .right: return NSRect(x: v.minX + g, y: bar.minY, width: v.width - 2 * g, height: bar.height)
+        case .top:          return NSRect(x: bar.minX, y: v.minY + g, width: bar.width, height: bar.maxY - (v.minY + g))
+        case .bottom:       return NSRect(x: bar.minX, y: bar.minY, width: bar.width, height: v.maxY - g - bar.minY)
+        }
     }
 
     /// The area beside the bar where remote windows go, in AppKit coordinates.
@@ -110,6 +143,21 @@ final class SidebarPanel: NSPanel {
     /// bar that visibleFrame doesn't report, and the bar's own frame shows that.
     var contentArea: NSRect {
         let v = (screen ?? NSScreen.main ?? NSScreen.screens[0]).visibleFrame, g = Self.gap
+        let frame = barFrame
+        if let t = stripThickness {
+            switch edge {
+            case .left:
+                let x = frame.minX + t + g
+                return NSRect(x: x, y: frame.minY, width: v.maxX - g - x, height: frame.height)
+            case .right:
+                return NSRect(x: v.minX + g, y: frame.minY, width: frame.maxX - t - g - (v.minX + g), height: frame.height)
+            case .top:
+                return NSRect(x: frame.minX, y: v.minY + g, width: frame.width, height: frame.maxY - t - g - (v.minY + g))
+            case .bottom:
+                let y = frame.minY + t + g
+                return NSRect(x: frame.minX, y: y, width: frame.width, height: v.maxY - g - y)
+            }
+        }
         switch edge {
         case .left:   return NSRect(x: frame.maxX + g, y: frame.minY, width: v.maxX - g - (frame.maxX + g), height: frame.height)
         case .right:  return NSRect(x: v.minX + g, y: frame.minY, width: frame.minX - g - (v.minX + g), height: frame.height)
@@ -117,6 +165,20 @@ final class SidebarPanel: NSPanel {
         case .bottom: return NSRect(x: frame.minX, y: frame.maxY + g, width: frame.width, height: v.maxY - g - (frame.maxY + g))
         }
     }
+}
+
+/// `content` inside a clear view, `margin` in from each side.
+func insetContainer(_ content: NSView, margin: CGFloat) -> NSView {
+    let container = NSView()
+    content.translatesAutoresizingMaskIntoConstraints = false
+    container.addSubview(content)
+    NSLayoutConstraint.activate([
+        content.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: margin),
+        content.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -margin),
+        content.topAnchor.constraint(equalTo: container.topAnchor, constant: margin),
+        content.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -margin),
+    ])
+    return container
 }
 
 // MARK: - Views
@@ -179,15 +241,18 @@ struct SidebarView: View {
     // Docked top or bottom: a strip.
     private var horizontal: some View {
         HStack(spacing: 6) {
-            VStack(spacing: 6) {
+            // In a row, centred: a column filled the bar's height and put the top and
+            // bottom buttons in its rounded corners.
+            HStack(spacing: 12) {
                 switcherButton
                 showAllButton
                 gearButton
             }
-            .frame(width: 28)
+            .padding(.leading, 14)
+            .padding(.trailing, 6)
             .frame(maxHeight: .infinity)
             .background(DragArea(onDrag: model.onDrag))
-            Divider().padding(.vertical, 8)
+            Divider().padding(.vertical, 12)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 4) {
                     rows.frame(width: 210)
@@ -202,9 +267,8 @@ struct SidebarView: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
                 .help("Add remote")
-                .padding(.trailing, 10)
+                .padding(.trailing, 16)
         }
-        .padding(.leading, 4)
     }
 
     private var rows: some View {
@@ -394,17 +458,7 @@ struct RemoteRow: View {
         .shadow(color: item.hasActivity ? accent.opacity(0.7) : .clear, radius: 5)
     }
 
-    private var statusText: String {
-        if item.hasActivity { return "New activity" }
-        switch item.status {
-        case .connected: return "Connected"
-        case .locked: return "Locked"
-        case .notConnected: return "Checking…"
-        case .connecting: return "Connecting…"
-        case .available: return "Available"
-        case .offline: return "Offline"
-        }
-    }
+    private var statusText: String { item.statusText }
 
     private var dotColor: Color {
         if item.hasActivity { return accent }

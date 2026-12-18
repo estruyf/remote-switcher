@@ -134,6 +134,14 @@ Screen Sharing's data; if Remote Switcher is listed there, you can switch it off
 - **⌃⌥0** (or the grid button in the bar) toggles **side by side**: every open
   remote gets a cell in a grid, as large as fits without going past its natural
   size. Toggle it again to stack them, with the one you used last in front.
+- **⌃⌥F** toggles **focus mode**: the bar (and the strip) step aside and the
+  remote in front gets the whole display, up to its natural size. Switching
+  remotes keeps them full size; ⌃⌥F again (or ⌃⌥B) brings everything back.
+- **Layouts** (gear menu → *Layouts*) save and restore an arrangement: which
+  remotes are open, which is in front, and stacked or side by side. *Save
+  current layout…* takes what's open now. Choosing a layout connects the remotes
+  in it that aren't open, minimizes open ones that aren't in it (their sessions
+  stay connected), and lays them out.
 - The **menu bar icon** and, when shown, the **Dock icon's menu** list your
   remotes too. Clicking the Dock icon brings you back to the remote in front.
 
@@ -166,6 +174,15 @@ Screen Sharing window you open yourself is picked up and added automatically.
 
 ### The bar
 
+- **Auto-hide**: gear menu → *Auto-hide bar*. The bar fades to a small glass
+  strip with a dot per remote, in its colour: a ring around the one you're in, a
+  pulse for new activity, faded when not connected; the remote you're in is a
+  longer pill. **Rest on a dot** to see a live preview with its name and status;
+  **click a dot** to switch without opening the bar. Click the strip between the
+  dots, push the pointer against the screen edge beside it, or press **⌃⌥B** to
+  open the bar; it tucks away again when the pointer leaves. Windows keep their
+  place: they leave room for the strip, and the bar opens on top of them.
+- **⌃⌥B** shows or hides the bar (with auto-hide: opens or tucks it away).
 - **Position**: gear menu → *Bar position* → Left, Right, Top or Bottom.
 - **Display**: drag the bar by its header (or its button column at the top or
   bottom) to another display.
@@ -183,6 +200,7 @@ All in the gear menu in the bar, and the menu bar icon.
 | Show previews | On | Live thumbnails in the bar. |
 | Accent ring around the active remote | On | The coloured outline around the window you're in. |
 | Activity alerts | On | Pulse remotes whose screen changed. Uses the same captures as the previews; with both off, nothing is captured. |
+| Auto-hide bar | Off | Tuck the bar away into a strip of dots at its edge (see below). |
 | Keep bar on top | On | Float the bar above other apps' windows. |
 | Show in Dock | Off | Also show the app in the Dock, with a Dock menu, an activity badge and a menu bar while it's active. |
 
@@ -214,6 +232,9 @@ and *Reload remotes.json* reads it back.
 | `host` | Optional address for connecting and the online check. Without one, `<name>.local` and `<name>` are tried. `host:port` works. |
 | `color` | Accent colour, `#RRGGBB`. |
 | `windowSize` | The window's natural size, toolbar included, learned when it first opens. Change it if the remote's resolution changes. |
+
+Saved layouts are in the same file, under `layouts`: each has a `name`, its
+`remotes` (computer names, the first in front) and `sideBySide`.
 | `document` | Optional `file://` URL of a `.vncloc` you saved from Screen Sharing, opened to connect instead of `vnc://`. Screen Sharing's own session files (in its container) are ignored: they vanish after a session. |
 
 ## How it works
@@ -271,6 +292,8 @@ Sources/RemoteSwitcher/
   AppController.swift   ties it together: state, layout, switching, menus, Dock
   ScreenSharing.swift   Screen Sharing's windows through the Accessibility API
   Sidebar.swift         the bar: panel, SwiftUI views, reordering
+  Strip.swift           the dot strip the bar tucks into with auto-hide
+  Peek.swift            the preview beside the strip while resting on a dot
   Permissions.swift     the setup window: permissions and buttons to allow them
   Remotes.swift         the remotes, remotes.json, colours
   Previews.swift        ScreenCaptureKit captures

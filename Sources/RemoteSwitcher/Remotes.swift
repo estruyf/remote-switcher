@@ -28,6 +28,31 @@ struct RemoteConfig: Codable, Equatable {
     }
 }
 
+extension RemoteItem {
+    /// The status line under a remote's name.
+    var statusText: String {
+        if hasActivity { return "New activity" }
+        switch status {
+        case .connected: return "Connected"
+        case .locked: return "Locked"
+        case .notConnected: return "Checking…"
+        case .connecting: return "Connecting…"
+        case .available: return "Available"
+        case .offline: return "Offline"
+        }
+    }
+}
+
+/// A saved arrangement: which remotes are open, which one is in front and whether
+/// they're side by side. Applying it connects the remotes in it that aren't open
+/// and minimizes the open ones that aren't in it.
+struct RemoteLayout: Codable, Equatable {
+    var name: String
+    /// Computer names; the first is in front.
+    var remotes: [String]
+    var sideBySide: Bool
+}
+
 enum RemoteStatus: Equatable {
     case connected, locked, connecting
     /// Not connected; Screen Sharing on it answers.
@@ -75,6 +100,7 @@ extension NSColor {
 /// edit the file to reorder remotes, drop one or set its host.
 final class RemoteStore {
     private(set) var remotes: [RemoteConfig] = []
+    private(set) var layouts: [RemoteLayout] = []
 
     let fileURL: URL = {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -83,7 +109,10 @@ final class RemoteStore {
         return base.appendingPathComponent("remotes.json")
     }()
 
-    private struct File: Codable { var remotes: [RemoteConfig] }
+    private struct File: Codable {
+        var remotes: [RemoteConfig]
+        var layouts: [RemoteLayout]? = nil
+    }
 
     init() { load() }
 
@@ -91,6 +120,7 @@ final class RemoteStore {
         guard let data = try? Data(contentsOf: fileURL),
               let file = try? JSONDecoder().decode(File.self, from: data) else { return }
         remotes = file.remotes
+        layouts = file.layouts ?? []
         var changed = assignMissingColors()
         // Earlier versions saved Screen Sharing's private session files here.
         for index in remotes.indices where remotes[index].document.map(Self.isScreenSharingPrivate) == true {
@@ -145,8 +175,23 @@ final class RemoteStore {
     func save() {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        guard let data = try? encoder.encode(File(remotes: remotes)) else { return }
+        guard let data = try? encoder.encode(File(remotes: remotes, layouts: layouts.isEmpty ? nil : layouts)) else { return }
         try? data.write(to: fileURL, options: .atomic)
+    }
+
+    /// Saves a layout, replacing one with the same name.
+    func saveLayout(_ layout: RemoteLayout) {
+        if let index = layouts.firstIndex(where: { $0.name == layout.name }) {
+            layouts[index] = layout
+        } else {
+            layouts.append(layout)
+        }
+        save()
+    }
+
+    func removeLayout(named name: String) {
+        layouts.removeAll { $0.name == name }
+        save()
     }
 
     func remote(named name: String) -> RemoteConfig? {

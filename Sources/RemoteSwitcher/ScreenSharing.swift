@@ -116,6 +116,22 @@ final class ScreenSharingWindows {
     }
 
     /// Brings one window to the front and makes Screen Sharing the active app.
+    /// The window that has the keyboard in Screen Sharing: a remote's window, or a
+    /// dialog such as "Select Screen Sharing Type" or a password prompt.
+    func focusedWindow() -> AXUIElement? {
+        guard let app = runningApp else { return nil }
+        var value: CFTypeRef?
+        let appElement = AXUIElementCreateApplication(app.processIdentifier)
+        guard AXUIElementCopyAttributeValue(appElement, kAXFocusedWindowAttribute as CFString, &value) == .success,
+              let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return (value as! AXUIElement)
+    }
+
+    /// Sends a window to the Dock. Its session stays connected.
+    func minimize(_ element: AXUIElement) {
+        AXUIElementSetAttributeValue(element, kAXMinimizedAttribute as CFString, kCFBooleanTrue)
+    }
+
     func raise(_ element: AXUIElement) {
         if (copy(element, kAXMinimizedAttribute) as Bool?) == true {
             AXUIElementSetAttributeValue(element, kAXMinimizedAttribute as CFString, kCFBooleanFalse)

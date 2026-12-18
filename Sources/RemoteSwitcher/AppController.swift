@@ -11,6 +11,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let previews = Previews()
     private let model = SidebarModel()
     private var panel: SidebarPanel!
+    private var strip: StripPanel!
     private var statusItem: NSStatusItem!
     private var hotKeys: HotKeys?
     private let ring = AccentRing()
@@ -18,6 +19,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let reachability = Reachability()
     private let switcher = Switcher()
     private let permissions = PermissionsWindow()
+    private let peek = PeekPanel()
+    /// The dot the pointer is on, and since when, before its preview shows.
+    private var peekCandidate: (name: String, since: Date)?
+    /// Focus mode (⌃⌥F): the remote in front gets the whole display and the bar
+    /// steps aside until focus mode is turned off.
+    private var focusMode = false
+    /// The layout applied last, ticked in the Layouts menu.
+    private var activeLayout: String?
     /// Remotes that had a window at the last refresh; one that closes is checked at once.
     private var lastOpen: Set<String> = []
     /// Remotes whose screen changed while you were in another one.
@@ -87,6 +96,20 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     /// Captures feed both the previews and the activity alerts; off when neither is on.
     private var capturing: Bool { showPreviews || activityAlerts }
+    /// Auto-hide: the bar fades to a strip of dots at its edge, and comes back when
+    /// the pointer rests on the strip or pushes against the edge, or with ⌃⌥B.
+    private var autoHide: Bool {
+        get { defaults.bool(forKey: "autoHide") }
+        set { defaults.set(newValue, forKey: "autoHide"); applyAutoHide() }
+    }
+    /// While auto-hiding: the bar is tucked away and the strip shows.
+    private var barTucked = false
+    /// "Hide bar" in the menu: neither the bar nor the strip shows.
+    private var barOff = false
+    private var hoverSince: Date?
+    private var outsideSince: Date?
+    /// Opened with ⌃⌥B or the Dock icon: stays until the pointer has been in and left.
+    private var revealedByKey: Date?
     private var sidebarOnTop: Bool {
         get { defaults.object(forKey: "sidebarOnTop") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "sidebarOnTop"); applyPanelLevel() }
@@ -103,15 +126,21 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         model.showAll = showAll
         model.showPreviews = showPreviews
         panel = SidebarPanel(model: model)
-        applyPanelLevel()
+        strip = StripPanel(model: model, onSelect: { [weak self] name in
+            self?.select(name)
+        }, onOpen: { [weak self] in
+            self?.reveal(byKey: true)
+        })
         panel.dock(on: initialScreen(), edge: edge)
-        panel.orderFrontRegardless()
+        applyAutoHide(snap: false)
 
         setUpStatusItem()
         hotKeys = HotKeys { [weak self] index in
             switch index {
             case HotKeys.showAllID: self?.toggleShowAll()
             case HotKeys.switcherID: self?.toggleSwitcher()
+            case HotKeys.barID: self?.barShortcut()
+            case HotKeys.focusID: self?.toggleFocus()
             default: self?.selectRemote(at: index)
             }
         }
@@ -150,9 +179,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.reachability.check(self.store.remotes.filter { !self.lastOpen.contains($0.name) })
             },
             Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
-                guard let self, self.panel.isVisible, self.capturing else { return }
+                guard let self, self.panel.isVisible || self.strip.isVisible, self.capturing else { return }
                 self.previews.refresh()
             },
+            Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in self?.autoHideTick() },
         ]
     }
 
@@ -266,7 +296,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                               color: remote.color ?? Palette.colors[0].hex,
                               hasActivity: activity.contains(remote.name))
         }
-        if model.items != items { model.items = items }
+        if model.items != items {
+            model.items = items
+            dockStrip()
+        }
+        if let name = peek.showing, let item = items.first(where: { $0.name == name }) {
+            peek.update(item, image: model.previews[name])
+        }
         // A drag dropped outside the bar never reports its end: clear it once the
         // mouse is up, so that remote doesn't stay dimmed.
         if model.dragging != nil && NSEvent.pressedMouseButtons == 0 { model.dragging = nil }
@@ -342,7 +378,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard showRing,
               NSWorkspace.shared.frontmostApplication?.bundleIdentifier == ScreenSharingWindows.bundleID,
               let front = (open ?? windows.windows()).first(where: { !$0.minimized }),
-              !front.fullScreen, front.frame.width > 0 else {
+              !front.fullScreen, front.frame.width > 0,
+              // A dialog of Screen Sharing's in front (connecting to another remote,
+              // a password prompt): the ring would sit on top of it.
+              windows.focusedWindow().map({ CFEqual($0, front.element) }) ?? true else {
             ring.hide()
             return
         }
@@ -371,7 +410,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Clicking the Dock icon goes back to the remotes: the bar comes back if it was
     /// hidden and the remote in front gets the keyboard.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        panel.orderFrontRegardless()
+        barOff = false
+        if autoHide { reveal(byKey: true) } else { applyBarVisibility() }
         if let front = windows.windows().first(where: { !$0.minimized }) { windows.raise(front.element) }
         return false
     }
@@ -428,7 +468,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func select(_ name: String) {
         if let window = windows.windows().first(where: { $0.name == name }) {
-            if keepInPlace && !window.fullScreen { snap(window) }
+            if (keepInPlace || focusMode) && !window.fullScreen { snap(window) }
             windows.raise(window.element)
             refresh()
         } else if let remote = store.remote(named: name) {
@@ -465,15 +505,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Placing windows
 
-    /// The whole area right of the sidebar, in Accessibility coordinates.
-    private var area: CGRect { Coordinates.toAX(panel.contentArea) }
+    /// Where remote windows go, in Accessibility coordinates: beside the bar, or
+    /// the whole display in focus mode.
+    private var area: CGRect { Coordinates.toAX(focusMode ? panel.fullArea : panel.contentArea) }
 
     /// Where a remote's window goes. Stacked: its natural size, no larger than the
     /// area, centred in it (or the whole area when filling or while the size is
     /// unknown). Side by side: its cell in the grid of open remotes.
     private func targetFrame(for name: String, open: [ScreenSharingWindows.Window]? = nil) -> CGRect {
         let open = open ?? windows.windows()
-        if showAll {
+        // Focus mode stacks them all in the full area, the front one on top.
+        if showAll && !focusMode {
             return gridFrames(layoutNames(open), open: open)[name] ?? area
         }
         return fit(name, in: area, open: open)
@@ -615,25 +657,274 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func redock() {
         let screen = panel.screen ?? initialScreen()
         panel.dock(on: screen, edge: edge)
+        dockStrip()
         if keepInPlace || showAll { snapAll() }
     }
 
     private func dragPanel(with event: NSEvent) {
         panel.performDrag(with: event)
         // performDrag returns once the mouse is released: dock to that display.
-        let center = CGPoint(x: panel.frame.midX, y: panel.frame.midY)
+        let center = CGPoint(x: panel.barFrame.midX, y: panel.barFrame.midY)
         let screen = NSScreen.screens.first(where: { $0.frame.contains(center) }) ?? panel.screen ?? NSScreen.screens[0]
         defaults.set(screen.displayID, forKey: "displayID")
         panel.dock(on: screen, edge: edge)
+        dockStrip()
         if keepInPlace { snapAll() }
     }
 
     private func applyPanelLevel() {
-        panel?.level = sidebarOnTop ? .floating : .normal
+        // Auto-hiding, the bar opens on top of the windows, so it has to float.
+        let level: NSWindow.Level = sidebarOnTop || autoHide ? .floating : .normal
+        panel?.level = level
+        strip?.level = level
     }
 
     private func toggleSidebar() {
-        if panel.isVisible { panel.orderOut(nil) } else { panel.orderFrontRegardless() }
+        barOff.toggle()
+        if !barOff && autoHide { barTucked = true }
+        applyBarVisibility()
+    }
+
+    // MARK: Auto-hide
+
+    private func applyAutoHide(snap: Bool = true) {
+        panel.stripThickness = autoHide ? StripPanel.thickness : nil
+        applyPanelLevel()
+        dockStrip()
+        barTucked = autoHide
+        applyBarVisibility()
+        if snap { snapAll() }
+    }
+
+    private func dockStrip() {
+        strip?.dock(along: panel.barFrame, edge: edge, items: model.items)
+    }
+
+    /// Shows the bar, the strip or neither, without animating.
+    private func applyBarVisibility() {
+        peek.hide()
+        if barOff || focusMode {
+            panel.orderOut(nil)
+            strip.orderOut(nil)
+        } else if autoHide && barTucked {
+            panel.orderOut(nil)
+            panel.alphaValue = 0
+            strip.alphaValue = 1
+            strip.ignoresMouseEvents = false
+            strip.orderFrontRegardless()
+        } else {
+            panel.alphaValue = 1
+            panel.orderFrontRegardless()
+            strip.orderOut(nil)
+        }
+    }
+
+    /// ⌃⌥B: open or tuck away the bar while auto-hiding; otherwise show or hide it.
+    private func barShortcut() {
+        if focusMode { toggleFocus(); return }
+        guard autoHide else { toggleSidebar(); return }
+        if barOff { barOff = false; barTucked = true; applyBarVisibility() }
+        if barTucked { reveal(byKey: true) } else { tuck() }
+    }
+
+    private func reveal(byKey: Bool = false) {
+        revealedByKey = byKey ? Date() : nil
+        outsideSince = nil
+        guard barTucked else { return }
+        barTucked = false
+        peek.hide()
+        peekCandidate = nil
+        panel.alphaValue = 0
+        panel.orderFrontRegardless()
+        strip.ignoresMouseEvents = true
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.16
+            panel.animator().alphaValue = 1
+            strip.animator().alphaValue = 0
+        }
+    }
+
+    private func tuck() {
+        guard autoHide, !barTucked else { return }
+        barTucked = true
+        hoverSince = nil
+        revealedByKey = nil
+        strip.orderFrontRegardless()
+        strip.ignoresMouseEvents = false
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = 0.22
+            panel.animator().alphaValue = 0
+            strip.animator().alphaValue = 1
+        }, completionHandler: { [weak self] in
+            guard let self, self.barTucked else { return }
+            self.panel.orderOut(nil)
+        })
+    }
+
+    /// Runs every 80 ms while auto-hiding. Shows a preview while the pointer rests
+    /// on a dot, opens the bar after it pushes against the screen edge beside it
+    /// (0.15 s), and tucks the bar away 0.6 s after the pointer leaves it. Timers
+    /// don't fire while a menu or dialog is open, so the bar stays for those.
+    private func autoHideTick() {
+        guard autoHide, !barOff, !focusMode, let screen = panel.screen else { return }
+        let mouse = NSEvent.mouseLocation
+        let buttonDown = NSEvent.pressedMouseButtons != 0
+        if barTucked {
+            updatePeek(mouse, screen: screen)
+            guard isPushingEdge(mouse, screen: screen) && !buttonDown else { hoverSince = nil; return }
+            let since = hoverSince ?? Date()
+            hoverSince = since
+            if Date().timeIntervalSince(since) >= 0.15 {
+                hoverSince = nil
+                reveal()
+            }
+        } else {
+            let inside = panel.barFrame.insetBy(dx: -6, dy: -6).contains(mouse)
+            if inside { revealedByKey = nil }
+            let held = revealedByKey.map { Date().timeIntervalSince($0) < 2.5 } ?? false
+            if inside || held || buttonDown || model.dragging != nil {
+                outsideSince = nil
+                return
+            }
+            let since = outsideSince ?? Date()
+            outsideSince = since
+            if Date().timeIntervalSince(since) >= 0.6 { tuck() }
+        }
+    }
+
+    /// The preview beside the strip: shows after the pointer rests on a dot for a
+    /// moment, follows it straight away from dot to dot, and goes when it leaves.
+    private func updatePeek(_ mouse: CGPoint, screen: NSScreen) {
+        guard let hit = strip.dot(at: mouse, items: model.items, edge: edge) else {
+            peekCandidate = nil
+            peek.hide()
+            return
+        }
+        let item = model.items[hit.index]
+        if peek.showing == item.name {
+            peek.update(item, image: model.previews[item.name])
+            return
+        }
+        if peekCandidate?.name != item.name { peekCandidate = (item.name, Date()) }
+        let wait = peek.showing == nil ? 0.15 : 0
+        if let candidate = peekCandidate, Date().timeIntervalSince(candidate.since) >= wait {
+            peek.show(item, image: model.previews[item.name], beside: hit.rect, edge: edge, on: screen)
+        }
+    }
+
+    // MARK: Focus mode
+
+    private func toggleFocus() {
+        focusMode.toggle()
+        applyBarVisibility()
+        snapAll()
+        if let front = windows.windows().first(where: { !$0.minimized }) { windows.raise(front.element) }
+        refresh()
+    }
+
+    // MARK: Layouts
+
+    /// Puts the remotes as the layout says: connects the ones that aren't open,
+    /// brings back minimized ones, minimizes open remotes that aren't in it, sets
+    /// stacked or side by side, and puts its first remote in front.
+    private func applyLayout(_ layout: RemoteLayout) {
+        let open = windows.windows()
+        let wanted = layout.remotes.filter { store.remote(named: $0) != nil }
+        for window in open where !wanted.contains(window.name) && !window.fullScreen && !window.minimized {
+            windows.minimize(window.element)
+        }
+        showAll = layout.sideBySide
+        activeLayout = layout.name
+        // The front one last, so it ends on top (and is the one being connected).
+        for name in wanted.reversed() {
+            if let window = open.first(where: { $0.name == name }) {
+                windows.raise(window.element)
+            } else if let remote = store.remote(named: name) {
+                connect(remote)
+            }
+        }
+        // Windows coming back from the Dock are still animating: lay out after.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            guard let self else { return }
+            self.snapAll()
+            if let front = wanted.first, let window = self.windows.windows().first(where: { $0.name == front }) {
+                self.windows.raise(window.element)
+            }
+            self.refresh()
+        }
+    }
+
+    /// Saves the open remotes (not minimized), the one in front and stacked or
+    /// side by side as a layout.
+    private func saveCurrentLayout() {
+        let open = windows.windows().filter { !$0.minimized && !$0.fullScreen }
+        guard let front = open.first?.name else {
+            let alert = NSAlert()
+            alert.messageText = "No remotes open"
+            alert.informativeText = "Open the remotes you want in the layout, arrange them, then save it."
+            NSApp.activate()
+            alert.runModal()
+            return
+        }
+        var names = store.remotes.map(\.name).filter { name in open.contains { $0.name == name } }
+        names.removeAll { $0 == front }
+        names.insert(front, at: 0)
+        let titles = names.map { store.remote(named: $0)?.title ?? $0 }
+
+        let alert = NSAlert()
+        alert.messageText = "Save layout"
+        alert.informativeText = "\(titles.joined(separator: ", ")), \(showAll ? "side by side" : "stacked"), \(titles[0]) in front. A layout with the same name is replaced."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.stringValue = activeLayout ?? "Layout \(store.layouts.count + 1)"
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        NSApp.activate()
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let name = field.stringValue.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return }
+        store.saveLayout(RemoteLayout(name: name, remotes: names, sideBySide: showAll))
+        activeLayout = name
+    }
+
+    private func layoutsMenuItem() -> NSMenuItem {
+        let item = NSMenuItem(title: "Layouts", action: nil, keyEquivalent: "")
+        let menu = NSMenu()
+        for layout in store.layouts {
+            let titles = layout.remotes.map { store.remote(named: $0)?.title ?? $0 }
+            let entry = MenuItem(title: layout.name) { [weak self] in self?.applyLayout(layout) }
+            entry.state = activeLayout == layout.name ? .on : .off
+            entry.toolTip = "\(titles.joined(separator: ", ")), \(layout.sideBySide ? "side by side" : "stacked")"
+            menu.addItem(entry)
+        }
+        if !store.layouts.isEmpty { menu.addItem(.separator()) }
+        menu.addItem(MenuItem(title: "Save current layout…") { [weak self] in self?.saveCurrentLayout() })
+        if !store.layouts.isEmpty {
+            let delete = NSMenuItem(title: "Delete layout", action: nil, keyEquivalent: "")
+            let deleteMenu = NSMenu()
+            for layout in store.layouts {
+                deleteMenu.addItem(MenuItem(title: layout.name) { [weak self] in
+                    self?.store.removeLayout(named: layout.name)
+                    if self?.activeLayout == layout.name { self?.activeLayout = nil }
+                })
+            }
+            delete.submenu = deleteMenu
+            menu.addItem(delete)
+        }
+        item.submenu = menu
+        return item
+    }
+
+    /// The pointer is against the screen edge the bar docks to, alongside the bar.
+    private func isPushingEdge(_ point: CGPoint, screen: NSScreen) -> Bool {
+        let f = screen.frame, bar = panel.barFrame
+        switch edge {
+        case .left:   return point.x <= f.minX + 1 && (bar.minY...bar.maxY).contains(point.y)
+        case .right:  return point.x >= f.maxX - 1 && (bar.minY...bar.maxY).contains(point.y)
+        case .top:    return point.y >= f.maxY - 1 && (bar.minX...bar.maxX).contains(point.x)
+        case .bottom: return point.y <= f.minY + 1 && (bar.minX...bar.maxX).contains(point.x)
+        }
     }
 
     private func askForRemote() {
@@ -734,6 +1025,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         all.keyEquivalent = "0"
         all.keyEquivalentModifierMask = [.control, .option]
         menu.addItem(all)
+        let focus = MenuItem(title: "Focus mode") { [weak self] in self?.toggleFocus() }
+        focus.state = focusMode ? .on : .off
+        focus.keyEquivalent = "f"
+        focus.keyEquivalentModifierMask = [.control, .option]
+        menu.addItem(focus)
+        menu.addItem(layoutsMenuItem())
         menu.addItem(.separator())
         let position = NSMenuItem(title: "Bar position", action: nil, keyEquivalent: "")
         let positions = NSMenu()
@@ -748,7 +1045,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         position.submenu = positions
         menu.addItem(position)
-        menu.addItem(MenuItem(title: panel.isVisible ? "Hide bar" : "Show bar") { [weak self] in self?.toggleSidebar() })
+        let barItem = MenuItem(title: barOff ? "Show bar" : "Hide bar") { [weak self] in self?.toggleSidebar() }
+        if !autoHide {
+            barItem.keyEquivalent = "b"
+            barItem.keyEquivalentModifierMask = [.control, .option]
+        }
+        menu.addItem(barItem)
+        let autoHideItem = MenuItem(title: "Auto-hide bar") { [weak self] in self?.autoHide.toggle() }
+        autoHideItem.state = autoHide ? .on : .off
+        menu.addItem(autoHideItem)
         menu.addItem(MenuItem(title: "Snap all windows now") { [weak self] in self?.snapAll() })
         let keep = MenuItem(title: "Keep windows in place") { [weak self] in
             guard let self else { return }
