@@ -1,0 +1,222 @@
+<p align="center">
+  <img src="docs/icon.png" width="160" alt="Remote Switcher icon">
+</p>
+
+<h1 align="center">Remote Switcher</h1>
+
+<p align="center">
+  One place for all your Screen Sharing sessions on macOS.<br>
+  A glass bar lists your remote Macs; click one, or press ⌃⌥ and its number, and it's in front.
+</p>
+
+---
+
+macOS Screen Sharing opens every remote Mac in its own window. With a few of them
+open, you spend your day hunting for the right one. Remote Switcher puts a bar on
+the edge of your display and keeps every Screen Sharing window in the space next
+to it: stacked like tabs, or side by side in a grid. Switching is one click.
+
+It doesn't replace Screen Sharing or speak any remote-desktop protocol. Apple's
+app still makes every connection (High Performance mode included); Remote
+Switcher only moves, sizes and raises its windows, and watches them.
+
+## Features
+
+- **A bar for your remotes.** Live previews, connection status and ⌃⌥1 … ⌃⌥9
+  shortcuts. Dock it left, right, top or bottom, on any display.
+- **Tabs, or side by side.** Every remote window sits in the same spot, so
+  switching works like changing tabs. Press ⌃⌥0 to lay them all out in a grid.
+- **Accent rings.** Each remote has its own colour. A glowing outline in that
+  colour surrounds the window that has your keyboard, so you always know which
+  Mac you're typing into.
+- **Activity alerts.** When a remote's screen changes while you're in another
+  one (a build finished, an agent replied, a dialog popped up), it pulses in the
+  bar and the count shows on the menu bar icon and the Dock.
+- **Online status.** Remotes that aren't connected show *Available* or
+  *Offline*, checked on every address they might have, Tailscale included.
+- **One-click connect.** Clicking a remote that isn't connected reopens Screen
+  Sharing's own saved connection for it.
+- **Liquid Glass** on macOS 26 and later.
+- **Organise in place.** Drag to reorder, right-click to rename or recolour.
+- **Menu bar or Dock.** Lives in the menu bar; optionally in the Dock too, with
+  a Dock menu of your remotes.
+
+## Requirements
+
+- macOS 14 Sonoma or later (Liquid Glass needs macOS 26).
+- The Swift toolchain to build it: Xcode or just the Command Line Tools
+  (`xcode-select --install`).
+
+## Build and run
+
+```sh
+./Scripts/build_app.sh --run              # build "build/Remote Switcher.app" and launch it
+./Scripts/build_app.sh --install --run    # copy it to /Applications first
+```
+
+The script builds a release binary, wraps it in an app bundle with its icon, and
+signs it. It signs with a certificate from your keychain when there is one
+(Apple Development first, then Developer ID Application) so that macOS keeps the
+app's permissions across rebuilds; an ad-hoc signature would lose them every
+time. Set `CODESIGN_IDENTITY` to choose one yourself.
+
+## Permissions
+
+| Permission | Needed for | When it's asked |
+|---|---|---|
+| **Accessibility** | Moving, sizing and raising Screen Sharing's windows. Required. | First launch. The bar shows a reminder until it's allowed. |
+| **Local Network** | Checking whether remotes on your network are online. Tailscale addresses work without it. | First check. |
+| **Screen Recording** | Live previews and activity alerts. Optional. | *Open settings* in the bar. Relaunch after allowing it. |
+
+## Using it
+
+### Switching
+
+- **Click a remote** in the bar, or press **⌃⌥1 … ⌃⌥9** (the bar's order).
+- **⌃⌥0** (or the grid button in the bar) toggles **side by side**: every open
+  remote gets a cell in a grid, as large as fits without going past its natural
+  size. Toggle it again to stack them, with the one you used last in front.
+- The **menu bar icon** and, when shown, the **Dock icon's menu** list your
+  remotes too. Clicking the Dock icon brings you back to the remote in front.
+
+### Connecting and status
+
+| In the bar | Meaning |
+|---|---|
+| Thumbnail, green dot, *Connected* | Its Screen Sharing window is open. |
+| Pulsing dot, *New activity* | Its screen changed while you were elsewhere. Opening it clears this. |
+| Green dot, *Available* | Not connected; Screen Sharing on that Mac answers. Click to connect. |
+| Grey dot, *Offline* | Not connected and not answering. |
+
+Clicking a remote that isn't connected reopens the `.vncloc` file Screen Sharing
+used for it last, keeping its own settings (user, quality, display). Without
+one, it connects to `vnc://` on the remote's `host`, or the address that last
+answered the online check.
+
+**Add remote** (the + in the bar) connects to a new Mac by name or address. Any
+Screen Sharing window you open yourself is picked up and added automatically.
+
+### Organising
+
+- **Reorder**: drag a remote to a new place. The order sets the ⌃⌥ numbers and
+  the order of the side-by-side grid.
+- **Rename**: right-click → *Rename…*. Only the bar and menus change; the
+  computer name still matches its window. Empty goes back to the computer name.
+- **Colour**: right-click → *Colour*. Used for the ring and the bar's highlight.
+- **Disconnect** or **Remove from list**: right-click.
+
+### The bar
+
+- **Position**: gear menu → *Bar position* → Left, Right, Top or Bottom.
+- **Display**: drag the bar by its header (or its button column at the top or
+  bottom) to another display.
+
+## Settings
+
+All in the gear menu in the bar, and the menu bar icon.
+
+| Setting | Default | What it does |
+|---|---|---|
+| Show all side by side | Off | Grid of all open remotes instead of a stack (⌃⌥0). |
+| Bar position | Left | Which screen edge the bar docks to. |
+| Keep windows in place | On | Snap a remote window back after it's dragged away. Full-screen windows are left alone. |
+| Fill the whole area | Off | Make windows as large as the area allows. Off keeps each at its remote's natural size, because Screen Sharing never draws a remote larger than that: a bigger window only adds a border. Turn it on with High Performance connections and Dynamic Resolution. |
+| Show previews | On | Live thumbnails in the bar. |
+| Accent ring around the active remote | On | The coloured outline around the window you're in. |
+| Activity alerts | On | Pulse remotes whose screen changed. Uses the same captures as the previews; with both off, nothing is captured. |
+| Keep bar on top | On | Float the bar above other apps' windows. |
+| Show in Dock | Off | Also show the app in the Dock, with a Dock menu, an activity badge and a menu bar while it's active. |
+
+## The remotes file
+
+Everything about your remotes is saved in
+`~/Library/Application Support/RemoteSwitcher/remotes.json`, in the bar's order.
+The app fills it in as it goes; *Edit remotes.json…* opens it in your code editor
+and *Reload remotes.json* reads it back.
+
+```json
+{
+  "remotes" : [
+    {
+      "name" : "studio",
+      "label" : "Build box",
+      "host" : "studio.tailnet.ts.net",
+      "color" : "#FF9F0A",
+      "windowSize" : [1920, 1132],
+      "document" : "file:///…/studio.vncloc"
+    }
+  ]
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `name` | The computer name Screen Sharing shows in the window title. Matches windows to remotes. |
+| `label` | Optional display name. |
+| `host` | Optional address for connecting and the online check. Without one, `<name>.local` and `<name>` are tried. `host:port` works. |
+| `color` | Accent colour, `#RRGGBB`. |
+| `windowSize` | The window's natural size, toolbar included, learned when it first opens. Change it if the remote's resolution changes. |
+| `document` | The `.vncloc` Screen Sharing last used, learned from its window. |
+
+## How it works
+
+| Part | How |
+|---|---|
+| Finding windows | Accessibility API on Screen Sharing (`com.apple.ScreenSharing`): its standard windows, titled with the computer name. |
+| Placing and switching | Setting `AXPosition`/`AXSize`, `AXRaise`, then `AXFrontmost` on the app. An `AXObserver` reports moves, resizes, new and closed windows. |
+| Sizes | Screen Sharing locks a window to its remote's aspect ratio (plus the toolbar), so layouts only ask for sizes it accepts. |
+| Bar | A borderless, non-activating `NSPanel` (clicks don't take focus away from Screen Sharing) with SwiftUI inside, on `NSGlassEffectView`. |
+| Previews | ScreenCaptureKit screenshots of each window every 3 seconds, behind other windows too. |
+| Activity | Each capture shrunk to a 64×36 grey grid, leaving out the toolbar and the remote's menu bar clock; over 1% of cells changing counts. |
+| Accent ring | A transparent, click-through window just outside the active remote window, shown only while Screen Sharing is in front. |
+| Online check | A TCP connection to port 5900 on every candidate address at once, closed as soon as it opens. Every 20 seconds, and right after a remote disconnects. |
+| Shortcuts | Carbon `RegisterEventHotKey`; no permission needed, and they work while Screen Sharing has the keyboard. |
+
+## Limits
+
+- **Remotes aren't drawn larger than their own resolution.** Screen Sharing
+  scales a remote down to fit but never up. To use a large area for real, give
+  the remote Mac a larger display resolution, or use a High Performance
+  connection with Dynamic Resolution.
+- **A window's height follows its width.** Screen Sharing keeps the remote's
+  aspect ratio, so a window can't always fill both the width and the height of
+  the area; it's centred instead.
+- **Screen Sharing's "Locked" label is ignored.** It stays on the window title
+  even when the remote is unlocked, so it isn't shown as a status.
+- **⌃⌥ shortcuts win.** A remote app that uses ⌃⌥ and a digit won't get it.
+- **The ring assumes 16-point window corners.** Change
+  `AccentRing.windowCornerRadius` if a future macOS rounds them differently.
+
+## Troubleshooting
+
+- **The bar says to allow Accessibility, but it's already on.** A rebuild with
+  an ad-hoc signature looks like a new app to macOS. Remove Remote Switcher from
+  the list in System Settings → Privacy & Security → Accessibility and add it
+  again, or build with a certificate (see *Build and run*).
+- **Previews stay empty after allowing Screen Recording.** Use *Relaunch* in the
+  bar; macOS only applies the permission to a newly started app.
+- **Remotes on your network always show Offline.** Allow Remote Switcher in
+  System Settings → Privacy & Security → Local Network.
+- **A remote shows a border inside its window.** Its `windowSize` in
+  `remotes.json` is larger than the remote's real size. Remove the key; it's
+  learned again the next time the window opens.
+
+## Project layout
+
+```
+Sources/RemoteSwitcher/
+  AppController.swift   ties it together: state, layout, switching, menus, Dock
+  ScreenSharing.swift   Screen Sharing's windows through the Accessibility API
+  Sidebar.swift         the bar: panel, SwiftUI views, reordering
+  Remotes.swift         the remotes, remotes.json, colours
+  Previews.swift        ScreenCaptureKit captures
+  Activity.swift        change detection between captures
+  AccentRing.swift      the glowing outline around the active window
+  Reachability.swift    the online check
+  HotKeys.swift         ⌃⌥ shortcuts
+Scripts/
+  build_app.sh          build, bundle, sign, install, run
+  make-icon.swift       draws the app icon (redrawn by the build when it changes)
+Resources/
+  Info.plist, AppIcon.icns
+```
