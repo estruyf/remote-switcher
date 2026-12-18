@@ -47,6 +47,17 @@ Switcher only moves, sizes and raises its windows, and watches them.
 - The Swift toolchain to build it: Xcode or just the Command Line Tools
   (`xcode-select --install`).
 
+## Install
+
+Download `Remote-Switcher-<version>.zip` from the
+[latest release](https://github.com/estruyf/remote-switcher/releases/latest),
+unzip it and move **Remote Switcher** to Applications.
+
+Releases are signed with a Developer ID but not yet notarized, so the first time
+macOS blocks it: open it once, then go to System Settings → Privacy & Security
+and click **Open Anyway**. (Or run
+`xattr -dr com.apple.quarantine "/Applications/Remote Switcher.app"`.)
+
 ## Build and run
 
 ```sh
@@ -59,6 +70,10 @@ signs it. It signs with a certificate from your keychain when there is one
 (Apple Development first, then Developer ID Application) so that macOS keeps the
 app's permissions across rebuilds; an ad-hoc signature would lose them every
 time. Set `CODESIGN_IDENTITY` to choose one yourself.
+
+For a release, `--release` builds one app for Apple silicon and Intel, signs it
+with the hardened runtime and zips it into `dist/`; `--notarize` also notarizes
+and staples it (store the credentials first, see the top of the script).
 
 ## Permissions
 
