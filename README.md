@@ -220,3 +220,7 @@ Scripts/
 Resources/
   Info.plist, AppIcon.icns
 ```
+
+## License
+
+MIT. See [LICENSE](LICENSE).
