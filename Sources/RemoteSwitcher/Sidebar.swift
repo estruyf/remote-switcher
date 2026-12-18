@@ -30,6 +30,7 @@ final class SidebarModel: ObservableObject {
     var onMove: (String, String) -> Void = { _, _ in }
     var onAdd: () -> Void = {}
     var onToggleShowAll: () -> Void = {}
+    var onSwitcher: () -> Void = {}
     var onMenu: (NSView?) -> Void = { _ in }
     var onDrag: (NSEvent) -> Void = { _ in }
 }
@@ -137,6 +138,7 @@ struct SidebarView: View {
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
                 Spacer()
+                switcherButton
                 showAllButton
                 gearButton
             }
@@ -177,6 +179,7 @@ struct SidebarView: View {
     private var horizontal: some View {
         HStack(spacing: 6) {
             VStack(spacing: 6) {
+                switcherButton
                 showAllButton
                 gearButton
             }
@@ -254,6 +257,14 @@ struct SidebarView: View {
         }
         image.isTemplate = false
         return image
+    }
+
+    private var switcherButton: some View {
+        Button(action: model.onSwitcher) {
+            Image(systemName: "rectangle.3.group").foregroundStyle(.secondary)
+        }
+        .buttonStyle(.plain)
+        .help("Switcher: all remotes at a glance (⌃⌥Space)")
     }
 
     private var showAllButton: some View {

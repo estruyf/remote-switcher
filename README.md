@@ -35,6 +35,12 @@ ringed in its colour.
 
 ![Three remotes side by side in a grid next to the bar; the active one, build-box, has an orange ring](docs/screenshots/side-by-side.png)
 
+**Switcher** (⌃⌥Space): every connected remote as a large live preview,
+Exposé-style. Click one or press its number and it zooms into place; remotes that
+aren't connected wait at the bottom to connect.
+
+![The switcher: three large previews of remote windows with numbers and names, Studio highlighted with a purple glow, and a chip to connect Old iMac](docs/screenshots/switcher.png)
+
 **Bar at the top**: the same remotes in a strip. The bar docks to any edge.
 
 ![The bar docked along the top of the screen with four remotes, and the active remote's window below it with a teal ring](docs/screenshots/top-bar.png)
@@ -48,6 +54,8 @@ ringed in its colour.
   shortcuts. Dock it left, right, top or bottom, on any display.
 - **Tabs, or side by side.** Every remote window sits in the same spot, so
   switching works like changing tabs. Press ⌃⌥0 to lay them all out in a grid.
+- **Exposé-style switcher.** ⌃⌥Space shows every remote as a large live
+  preview; pick one and it zooms into place.
 - **Accent rings.** Each remote has its own colour. A glowing outline in that
   colour surrounds the window that has your keyboard, so you always know which
   Mac you're typing into.
@@ -110,6 +118,11 @@ and staples it (store the credentials first, see the top of the script).
 ### Switching
 
 - **Click a remote** in the bar, or press **⌃⌥1 … ⌃⌥9** (the bar's order).
+- **⌃⌥Space** (or the switcher button in the bar) opens the **switcher**: large
+  live previews of every connected remote over a dimmed screen. Click one, press
+  its number, or use the arrow keys and Return; its preview zooms onto where its
+  window goes and the window takes over. Remotes that aren't connected are chips
+  at the bottom: click one to connect. Esc or a click on the background closes it.
 - **⌃⌥0** (or the grid button in the bar) toggles **side by side**: every open
   remote gets a cell in a grid, as large as fits without going past its natural
   size. Toggle it again to stack them, with the one you used last in front.
@@ -207,6 +220,7 @@ and *Reload remotes.json* reads it back.
 | Activity | Each capture shrunk to a 64×36 grey grid, leaving out the toolbar and the remote's menu bar clock; over 1% of cells changing counts. |
 | Accent ring | A transparent, click-through window just outside the active remote window, shown only while Screen Sharing is in front. |
 | Online check | A TCP connection to port 5900 on every candidate address at once, closed as soon as it opens. Every 20 seconds, and right after a remote disconnects. |
+| Switcher | A full-screen, non-activating panel over the bar's display; ScreenCaptureKit captures at 1400 px for its previews, and the chosen preview animates onto the window's frame before the window is raised. |
 | Shortcuts | Carbon `RegisterEventHotKey`; no permission needed, and they work while Screen Sharing has the keyboard. |
 
 ## Limits
@@ -249,6 +263,7 @@ Sources/RemoteSwitcher/
   Previews.swift        ScreenCaptureKit captures
   Activity.swift        change detection between captures
   AccentRing.swift      the glowing outline around the active window
+  Switcher.swift        the Exposé-style switcher
   Reachability.swift    the online check
   HotKeys.swift         ⌃⌥ shortcuts
 Scripts/

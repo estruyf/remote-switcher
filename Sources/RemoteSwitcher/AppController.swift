@@ -16,6 +16,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let ring = AccentRing()
     private let activityDetector = ActivityDetector()
     private let reachability = Reachability()
+    private let switcher = Switcher()
     /// Remotes that had a window at the last refresh; one that closes is checked at once.
     private var lastOpen: Set<String> = []
     /// Remotes whose screen changed while you were in another one.
@@ -110,7 +111,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         setUpStatusItem()
         hotKeys = HotKeys { [weak self] index in
-            if index == HotKeys.showAllID { self?.toggleShowAll() } else { self?.selectRemote(at: index) }
+            switch index {
+            case HotKeys.showAllID: self?.toggleShowAll()
+            case HotKeys.switcherID: self?.toggleSwitcher()
+            default: self?.selectRemote(at: index)
+            }
         }
 
         windows.onChange = { [weak self] in self?.refresh() }
@@ -161,6 +166,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         model.onAdd = { [weak self] in self?.askForRemote() }
         model.onToggleShowAll = { [weak self] in self?.toggleShowAll() }
+        model.onSwitcher = { [weak self] in self?.toggleSwitcher() }
+        switcher.model.onDismiss = { [weak self] in self?.switcher.hide() }
+        switcher.model.onConnect = { [weak self] name in
+            self?.switcher.hide()
+            self?.select(name)
+        }
+        switcher.model.onPick = { [weak self] name in self?.pickFromSwitcher(name) }
         model.onRename = { [weak self] name in self?.askForLabel(name) }
         model.onMove = { [weak self] name, target in
             self?.store.move(name, to: target)
@@ -246,6 +258,54 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updateRing(open)
     }
 
+    // MARK: Switcher
+
+    /// Opens the Exposé-style switcher on the bar's display, or closes it.
+    private func toggleSwitcher() {
+        if switcher.isVisible {
+            switcher.hide()
+            return
+        }
+        let open = windows.windows().filter { !$0.fullScreen }
+        let status = Dictionary(model.items.map { ($0.name, $0.status) }, uniquingKeysWith: { a, _ in a })
+        var tiles: [(name: String, title: String, color: String, number: Int?, activity: Bool, size: CGSize)] = []
+        var chips: [SwitcherChip] = []
+        for (index, remote) in store.remotes.enumerated() {
+            let number = index < 9 ? index + 1 : nil
+            if let window = open.first(where: { $0.name == remote.name }) {
+                tiles.append((remote.name, remote.title, remote.color ?? Palette.colors[0].hex, number,
+                              activity.contains(remote.name), window.frame.size))
+            } else {
+                chips.append(SwitcherChip(name: remote.name, title: remote.title, number: number,
+                                          status: status[remote.name] ?? .notConnected))
+            }
+        }
+        let screen = panel.screen ?? NSScreen.main ?? NSScreen.screens[0]
+        switcher.show(on: screen, windows: tiles, chips: chips,
+                      highlight: open.first(where: { !$0.minimized })?.name, images: model.previews)
+
+        // The bar's previews are small: show them at once, then sharper ones.
+        guard Previews.allowed else { return }
+        Task {
+            let images = await previews.capture(width: 1400)
+            await MainActor.run {
+                self.switcher.updateImages(images.mapValues { NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height)) })
+            }
+        }
+    }
+
+    /// Zooms the chosen preview onto where its window goes, then brings the window up.
+    private func pickFromSwitcher(_ name: String) {
+        guard switcher.model.zoom == nil else { return }
+        guard let window = windows.windows().first(where: { $0.name == name }) else {
+            switcher.hide()
+            select(name)
+            return
+        }
+        let target = (keepInPlace || showAll) && !window.fullScreen ? targetFrame(for: name) : window.frame
+        switcher.zoom(name, to: target) { [weak self] in self?.select(name) }
+    }
+
     // MARK: Previews, activity and the ring
 
     private func captured(_ images: [String: CGImage]) {
@@ -311,6 +371,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(entry)
         }
         if !model.items.isEmpty { menu.addItem(.separator()) }
+        menu.addItem(MenuItem(title: "Switcher…") { [weak self] in self?.toggleSwitcher() })
         let all = MenuItem(title: "Show all side by side") { [weak self] in self?.toggleShowAll() }
         all.state = showAll ? .on : .off
         menu.addItem(all)
@@ -643,6 +704,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(entry)
         }
         if !model.items.isEmpty { menu.addItem(.separator()) }
+        let switcherItem = MenuItem(title: "Switcher…") { [weak self] in self?.toggleSwitcher() }
+        switcherItem.keyEquivalent = " "
+        switcherItem.keyEquivalentModifierMask = [.control, .option]
+        menu.addItem(switcherItem)
         let all = MenuItem(title: "Show all side by side") { [weak self] in self?.toggleShowAll() }
         all.state = showAll ? .on : .off
         all.keyEquivalent = "0"

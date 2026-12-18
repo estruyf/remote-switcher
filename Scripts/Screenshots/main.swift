@@ -472,6 +472,36 @@ func topBarScene() -> some View {
     return DesktopScene(model: model, barRect: topBar, windows: [(macMini, front, true)], badge: 0)
 }
 
+@MainActor
+func switcherScene() -> some View {
+    let remotes = [studio, buildBox, macMini]
+    let natural = windowSize(width: 1180)
+    let area = CGRect(x: 80, y: 96, width: canvas.width - 160, height: canvas.height - 96 - 150)
+    let (rects, columns) = Switcher.layout(Array(repeating: natural, count: remotes.count), in: area)
+    let model = SwitcherModel()
+    model.columns = columns
+    model.tiles = remotes.enumerated().map { index, remote in
+        SwitcherTile(name: remote.name, title: remote.title, color: remote.color, number: index + 1,
+                     activity: remote.name == buildBox.name, rect: rects[index])
+    }
+    model.chips = [SwitcherChip(name: oldIMac.name, title: oldIMac.title, number: 4, status: .available)]
+    for (index, remote) in remotes.enumerated() {
+        let renderer = ImageRenderer(content: ScreenSharingWindow(remote: remote, width: rects[index].width, active: false))
+        renderer.scale = 2
+        if let image = renderer.nsImage { model.images[remote.name] = image }
+    }
+    model.highlighted = studio.name
+    model.shown = true
+    return ZStack(alignment: .topLeading) {
+        Wallpaper()
+        Color.black.opacity(0.25)
+        MenuBar(badge: 1)
+        SwitcherView(model: model).frame(width: canvas.width, height: canvas.height)
+    }
+    .frame(width: canvas.width, height: canvas.height, alignment: .topLeading)
+    .environment(\.colorScheme, .dark)
+}
+
 // MARK: - Capture
 
 /// Renders a view in a borderless window off-screen and returns its image.
@@ -510,6 +540,7 @@ func run() {
     save(snapshot(stackedScene(), size: canvas), output.appendingPathComponent("stacked.png"))
     save(snapshot(sideBySideScene(), size: canvas), output.appendingPathComponent("side-by-side.png"))
     save(snapshot(topBarScene(), size: canvas), output.appendingPathComponent("top-bar.png"))
+    save(snapshot(switcherScene(), size: canvas), output.appendingPathComponent("switcher.png"))
 }
 
 let application = NSApplication.shared

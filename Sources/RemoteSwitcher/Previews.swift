@@ -41,7 +41,10 @@ final class Previews {
         }
     }
 
-    private func capture() async -> [String: CGImage] {
+    /// Captures every remote window `width` pixels wide: 320 for the bar, larger
+    /// for the switcher.
+    func capture(width: Double = 320) async -> [String: CGImage] {
+        guard Self.allowed else { return [:] }
         guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false) else {
             return [:]
         }
@@ -62,7 +65,6 @@ final class Previews {
         var images: [String: CGImage] = [:]
         for (name, window) in best {
             let configuration = SCStreamConfiguration()
-            let width = 320.0
             configuration.width = Int(width)
             configuration.height = Int(width * window.frame.height / max(window.frame.width, 1))
             configuration.showsCursor = false
