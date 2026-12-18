@@ -9,6 +9,10 @@
   A glass bar lists your remote Macs; click one, or press ⌃⌥ and its number, and it's in front.
 </p>
 
+<p align="center">
+  <img src="docs/screenshots/stacked.png" alt="Remote Switcher: the bar on the left lists four remotes; the active one, Studio, sits next to it with a purple ring around its window">
+</p>
+
 ---
 
 macOS Screen Sharing opens every remote Mac in its own window. With a few of them
@@ -19,6 +23,24 @@ to it: stacked like tabs, or side by side in a grid. Switching is one click.
 It doesn't replace Screen Sharing or speak any remote-desktop protocol. Apple's
 app still makes every connection (High Performance mode included); Remote
 Switcher only moves, sizes and raises its windows, and watches them.
+
+## What it looks like
+
+**Stacked**, above: one remote in front with its accent ring, the rest behind it
+like tabs. In the bar, *Build box* has new activity, *Mac mini* is available to
+connect and *Old iMac* is offline.
+
+**Side by side** (⌃⌥0): every open remote in a grid, the one you're typing into
+ringed in its colour.
+
+![Three remotes side by side in a grid next to the bar; the active one, build-box, has an orange ring](docs/screenshots/side-by-side.png)
+
+**Bar at the top**: the same remotes in a strip. The bar docks to any edge.
+
+![The bar docked along the top of the screen with four remotes, and the active remote's window below it with a teal ring](docs/screenshots/top-bar.png)
+
+<sub>The screenshots are rendered from the app's own bar with made-up remotes;
+`./Scripts/make_screenshots.sh` draws them again.</sub>
 
 ## Features
 
@@ -230,8 +252,9 @@ Sources/RemoteSwitcher/
   Reachability.swift    the online check
   HotKeys.swift         ⌃⌥ shortcuts
 Scripts/
-  build_app.sh          build, bundle, sign, install, run
+  build_app.sh          build, bundle, sign, install, run, release
   make-icon.swift       draws the app icon (redrawn by the build when it changes)
+  make_screenshots.sh   renders the README screenshots (Screenshots/main.swift)
 Resources/
   Info.plist, AppIcon.icns
 ```
