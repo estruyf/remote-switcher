@@ -15,7 +15,12 @@ final class Reachability {
         case offline
     }
 
+    /// Whether macOS lets the app reach Macs on the local network (Local Network
+    /// privacy). Unknown until a check either reaches one or is refused for it.
+    enum LocalNetwork: Equatable { case unknown, allowed, denied }
+
     private(set) var states: [String: State] = [:]
+    private(set) var localNetwork: LocalNetwork = .unknown
     var onChange: (() -> Void)?
 
     private var inFlight: Set<String> = []
@@ -89,16 +94,36 @@ final class Reachability {
             connection.cancel()
             completion(answered)
         }
-        connection.stateUpdateHandler = { state in
+        connection.stateUpdateHandler = { [weak self] state in
             switch state {
-            case .ready: finish(true)
+            case .ready:
+                if Self.isLocal(host) { self?.report(.allowed) }
+                finish(true)
             // .waiting: refused, no route, unknown name, or Local Network access denied.
-            case .failed, .waiting: finish(false)
+            case .failed, .waiting:
+                if connection.currentPath?.unsatisfiedReason == .localNetworkDenied { self?.report(.denied) }
+                finish(false)
             default: break
             }
         }
         connection.start(queue: queue)
         queue.asyncAfter(deadline: .now() + Self.timeout) { finish(false) }
+    }
+
+    private func report(_ access: LocalNetwork) {
+        DispatchQueue.main.async {
+            guard self.localNetwork != access else { return }
+            self.localNetwork = access
+            self.onChange?()
+        }
+    }
+
+    /// A Bonjour name or a private IPv4 address: reaching it needs Local Network access.
+    private static func isLocal(_ host: String) -> Bool {
+        if host.lowercased().hasSuffix(".local") { return true }
+        let octets = host.split(separator: ".").compactMap { Int($0) }
+        guard octets.count == 4 else { return false }
+        return octets[0] == 10 || (octets[0] == 192 && octets[1] == 168) || (octets[0] == 172 && (16...31).contains(octets[1]))
     }
 
     /// "host" or "host:port"; IPv6 addresses (more than one colon) keep the default port.

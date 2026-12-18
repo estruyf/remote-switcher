@@ -19,6 +19,7 @@ final class SidebarModel: ObservableObject {
     @Published var edge: BarEdge = .left
     @Published var showAll = false
     @Published var showPreviews = true
+    var onPermissions: () -> Void = {}
     /// The remote being dragged to a new place in the bar.
     @Published var dragging: String?
 
@@ -193,7 +194,7 @@ struct SidebarView: View {
                 }
             }
             if !model.accessibilityAllowed {
-                compactNotice("Allow Accessibility", icon: "hand.raised", action: Self.openAccessibilitySettings)
+                compactNotice("Allow Accessibility", icon: "hand.raised", action: model.onPermissions)
             } else if model.showPreviews && !model.previewsAllowed {
                 compactNotice("Allow previews", icon: "photo", action: Previews.requestAccess)
             }
@@ -286,13 +287,9 @@ struct SidebarView: View {
         .frame(width: 18, height: 18)
     }
 
-    private static func openAccessibilitySettings() {
-        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
-    }
-
     private var accessibilityNotice: some View {
         notice(icon: "hand.raised", text: "Allow Accessibility so Remote Switcher can move Screen Sharing windows.",
-               action: "Open settings", perform: Self.openAccessibilitySettings)
+               action: "Set up…", perform: model.onPermissions)
     }
 
     private var previewsNotice: some View {
@@ -340,7 +337,7 @@ struct RemoteRow: View {
             if showThumbnail {
                 thumbnail
             } else {
-                StatusDot(color: dotColor, pulsing: item.hasActivity, size: 8)
+                StatusDot(color: dotColor, pulsing: item.hasActivity, size: 8, hollow: item.status == .offline)
                     .padding(.horizontal, 2)
             }
             VStack(alignment: .leading, spacing: 2) {
@@ -349,7 +346,7 @@ struct RemoteRow: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 HStack(spacing: 4) {
-                    if showThumbnail { StatusDot(color: dotColor, pulsing: item.hasActivity, size: 6) }
+                    if showThumbnail { StatusDot(color: dotColor, pulsing: item.hasActivity, size: 6, hollow: item.status == .offline) }
                     Text(statusText)
                         .font(.system(size: 11, weight: item.hasActivity ? .medium : .regular))
                         .foregroundStyle(item.hasActivity ? accent : .secondary)
@@ -416,8 +413,8 @@ struct RemoteRow: View {
         case .locked: return .orange
         case .notConnected: return .gray.opacity(0.5)
         case .connecting: return .blue
-        case .available: return .green
-        case .offline: return .gray
+        case .available: return .gray
+        case .offline: return .gray.opacity(0.6)
         }
     }
 }
@@ -429,11 +426,14 @@ struct StatusDot: View {
     let color: Color
     let pulsing: Bool
     let size: CGFloat
+    /// An outline only: the remote is offline.
+    var hollow = false
     private static let period = 1.4
 
     var body: some View {
         Circle()
-            .fill(color)
+            .fill(hollow ? Color.clear : color)
+            .overlay { if hollow { Circle().strokeBorder(color, lineWidth: 1.2) } }
             .frame(width: size, height: size)
             .overlay {
                 if pulsing {

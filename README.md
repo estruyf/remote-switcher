@@ -107,11 +107,19 @@ and staples it (store the credentials first, see the top of the script).
 
 ## Permissions
 
-| Permission | Needed for | When it's asked |
+On first launch, and whenever Accessibility is off, a setup window lists each
+permission, whether it's on, and a button to turn it on. It updates as you flip
+switches in System Settings. Open it again with *Permissions…* in the gear menu.
+
+| Permission | Needed for | In the setup window |
 |---|---|---|
-| **Accessibility** | Moving, sizing and raising Screen Sharing's windows. Required. | First launch. The bar shows a reminder until it's allowed. |
-| **Local Network** | Checking whether remotes on your network are online. Tailscale addresses work without it. | First check. |
-| **Screen Recording** | Live previews and activity alerts. Optional. | *Open settings* in the bar. Relaunch after allowing it. |
+| **Accessibility** | Moving, sizing and raising Screen Sharing's windows. Required. | *Allow…* shows macOS's prompt and opens the list. |
+| **Screen Recording** | Live previews, the switcher's previews and activity alerts. Optional. | *Allow…* opens the list; then *Relaunch*, because macOS applies it only to a newly started app. |
+| **Local Network** | Checking whether remotes on your network are online. Tailscale addresses work without it. | *Check now* triggers macOS's prompt; *Open settings* if it was blocked. |
+
+Remote Switcher doesn't need **Files & Folders**. Version 0.2.0 and earlier
+reopened Screen Sharing's own session files, which made macOS ask for access to
+Screen Sharing's data; if Remote Switcher is listed there, you can switch it off.
 
 ## Using it
 
@@ -135,13 +143,14 @@ and staples it (store the credentials first, see the top of the script).
 |---|---|
 | Thumbnail, green dot, *Connected* | Its Screen Sharing window is open. |
 | Pulsing dot, *New activity* | Its screen changed while you were elsewhere. Opening it clears this. |
-| Green dot, *Available* | Not connected; Screen Sharing on that Mac answers. Click to connect. |
-| Grey dot, *Offline* | Not connected and not answering. |
+| Grey dot, *Available* | Not connected; Screen Sharing on that Mac answers. Click to connect. |
+| Grey ring, *Offline* | Not connected and not answering. |
 
-Clicking a remote that isn't connected reopens the `.vncloc` file Screen Sharing
-used for it last, keeping its own settings (user, quality, display). Without
-one, it connects to `vnc://` on the remote's `host`, or the address that last
-answered the online check.
+Clicking a remote that isn't connected opens `vnc://` on its `host`, or on the
+address that last answered the online check. Screen Sharing then asks for the
+session type (Standard or High Performance) as it does for any new connection.
+If you set a `document` (a `.vncloc` you saved from Screen Sharing), that file is
+opened instead, with the settings saved in it.
 
 **Add remote** (the + in the bar) connects to a new Mac by name or address. Any
 Screen Sharing window you open yourself is picked up and added automatically.
@@ -192,8 +201,7 @@ and *Reload remotes.json* reads it back.
       "label" : "Build box",
       "host" : "studio.tailnet.ts.net",
       "color" : "#FF9F0A",
-      "windowSize" : [1920, 1132],
-      "document" : "file:///…/studio.vncloc"
+      "windowSize" : [1920, 1132]
     }
   ]
 }
@@ -206,7 +214,7 @@ and *Reload remotes.json* reads it back.
 | `host` | Optional address for connecting and the online check. Without one, `<name>.local` and `<name>` are tried. `host:port` works. |
 | `color` | Accent colour, `#RRGGBB`. |
 | `windowSize` | The window's natural size, toolbar included, learned when it first opens. Change it if the remote's resolution changes. |
-| `document` | The `.vncloc` Screen Sharing last used, learned from its window. |
+| `document` | Optional `file://` URL of a `.vncloc` you saved from Screen Sharing, opened to connect instead of `vnc://`. Screen Sharing's own session files (in its container) are ignored: they vanish after a session. |
 
 ## How it works
 
@@ -246,8 +254,12 @@ and *Reload remotes.json* reads it back.
   again, or build with a certificate (see *Build and run*).
 - **Previews stay empty after allowing Screen Recording.** Use *Relaunch* in the
   bar; macOS only applies the permission to a newly started app.
-- **Remotes on your network always show Offline.** Allow Remote Switcher in
-  System Settings → Privacy & Security → Local Network.
+- **Remotes on your network always show Offline.** Open *Permissions…*: if Local
+  Network says *Blocked*, allow Remote Switcher in System Settings → Privacy &
+  Security → Local Network.
+- **"… .vncloc can't be found" when connecting.** Fixed in 0.2.1: earlier
+  versions saved Screen Sharing's temporary session files and tried to reopen
+  them. 0.2.1 removes them from `remotes.json` on launch.
 - **A remote shows a border inside its window.** Its `windowSize` in
   `remotes.json` is larger than the remote's real size. Remove the key; it's
   learned again the next time the window opens.
@@ -259,6 +271,7 @@ Sources/RemoteSwitcher/
   AppController.swift   ties it together: state, layout, switching, menus, Dock
   ScreenSharing.swift   Screen Sharing's windows through the Accessibility API
   Sidebar.swift         the bar: panel, SwiftUI views, reordering
+  Permissions.swift     the setup window: permissions and buttons to allow them
   Remotes.swift         the remotes, remotes.json, colours
   Previews.swift        ScreenCaptureKit captures
   Activity.swift        change detection between captures

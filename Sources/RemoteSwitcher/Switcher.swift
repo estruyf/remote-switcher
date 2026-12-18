@@ -359,7 +359,7 @@ struct SwitcherChipView: View {
 
     var body: some View {
         HStack(spacing: 7) {
-            Circle().fill(chip.status == .available ? Color.green : Color.gray).frame(width: 8, height: 8)
+            StatusDot(color: .gray, pulsing: false, size: 8, hollow: chip.status == .offline)
             Text(chip.title).font(.system(size: 13, weight: .medium))
             Text(chip.status == .available ? "Connect" : chip.status == .offline ? "Offline" : "Connect")
                 .font(.system(size: 12))

@@ -6,7 +6,9 @@ struct RemoteConfig: Codable, Equatable {
     var name: String
     /// Address for vnc://. Defaults to "<name>.local".
     var host: String?
-    /// The .vncloc Screen Sharing last opened for this remote, learned from its window.
+    /// A .vncloc to open for this remote instead of vnc://, when you set one. The
+    /// ones Screen Sharing keeps in its own container aren't used: they disappear
+    /// after a session, and reading them needs access to another app's data.
     var document: String?
     /// The window's natural size (remote screen at 100% plus the toolbar), learned
     /// when the window first opens. Screen Sharing scales down but never up, so a
@@ -89,7 +91,13 @@ final class RemoteStore {
         guard let data = try? Data(contentsOf: fileURL),
               let file = try? JSONDecoder().decode(File.self, from: data) else { return }
         remotes = file.remotes
-        if assignMissingColors() { save() }
+        var changed = assignMissingColors()
+        // Earlier versions saved Screen Sharing's private session files here.
+        for index in remotes.indices where remotes[index].document.map(Self.isScreenSharingPrivate) == true {
+            remotes[index].document = nil
+            changed = true
+        }
+        if changed { save() }
     }
 
     /// Gives every remote without a valid colour the first palette colour no other
@@ -145,10 +153,16 @@ final class RemoteStore {
         remotes.first { $0.name == name }
     }
 
+    /// A document inside Screen Sharing's sandbox: its own session file, not one you saved.
+    static func isScreenSharingPrivate(_ document: String) -> Bool {
+        document.contains("/Library/Containers/com.apple.ScreenSharing/")
+    }
+
     /// Adds a remote that was seen for the first time, or updates the .vncloc it uses.
     /// Returns true when something changed.
     @discardableResult
     func learn(name: String, document: String?) -> Bool {
+        let document = document.flatMap { Self.isScreenSharingPrivate($0) ? nil : $0 }
         if let index = remotes.firstIndex(where: { $0.name == name }) {
             guard let document, remotes[index].document != document else { return false }
             remotes[index].document = document

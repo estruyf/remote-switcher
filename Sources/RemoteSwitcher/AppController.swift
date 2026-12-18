@@ -17,6 +17,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let activityDetector = ActivityDetector()
     private let reachability = Reachability()
     private let switcher = Switcher()
+    private let permissions = PermissionsWindow()
     /// Remotes that had a window at the last refresh; one that closes is checked at once.
     private var lastOpen: Set<String> = []
     /// Remotes whose screen changed while you were in another one.
@@ -96,9 +97,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         setUpMainMenu()
         applyActivationPolicy()
-        if !AXIsProcessTrusted() {
-            AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
-        }
 
         wireModel()
         model.edge = edge
@@ -136,6 +134,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.redock()
         }
 
+        setUpPermissions()
+        // First launch, or Accessibility (which everything else needs) is off.
+        if !AXIsProcessTrusted() || !defaults.bool(forKey: "setupShown") { permissions.show() }
+
         openAtLaunch = Set(windows.windows().map(\.name))
         refresh()
         snapAll()
@@ -154,7 +156,21 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ]
     }
 
+    private func setUpPermissions() {
+        permissions.localNetwork = { [weak self] in self?.reachability.localNetwork ?? .unknown }
+        permissions.model.onCheckNetwork = { [weak self] in
+            guard let self else { return }
+            self.reachability.check(self.store.remotes.filter { !self.lastOpen.contains($0.name) })
+        }
+        permissions.model.onDone = { [weak self] in self?.permissions.close() }
+        permissions.onClose = { [weak self] in
+            self?.defaults.set(true, forKey: "setupShown")
+            self?.refresh()
+        }
+    }
+
     private func wireModel() {
+        model.onPermissions = { [weak self] in self?.permissions.show() }
         model.onSelect = { [weak self] name in self?.select(name) }
         model.onDisconnect = { [weak self] name in
             guard let self, let window = self.windows.windows().first(where: { $0.name == name }) else { return }
@@ -388,6 +404,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         appMenu.addItem(withTitle: "About Remote Switcher",
                         action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
+        appMenu.addItem(MenuItem(title: "Permissions…") { [weak self] in self?.permissions.show() })
+        appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Hide Remote Switcher", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(withTitle: "Quit Remote Switcher", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
@@ -431,9 +449,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let url = target.vncURL else { self?.connecting = nil; return }
             NSWorkspace.shared.open(url)
         }
-        // Reopening the saved .vncloc keeps Screen Sharing's own settings for that
-        // remote (user, quality, display). Without one, fall back to vnc://host.
-        if let document = remote.document, let url = URL(string: document), let app = windows.appURL {
+        // A .vncloc you saved keeps Screen Sharing's settings for that remote (user,
+        // quality, display). Only open one that's there: a missing file makes Screen
+        // Sharing show "can't be found" on top of the vnc:// connection.
+        if let document = remote.document, !RemoteStore.isScreenSharingPrivate(document),
+           let url = URL(string: document), url.isFileURL, FileManager.default.fileExists(atPath: url.path),
+           let app = windows.appURL {
             NSWorkspace.shared.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration()) { _, error in
                 if error != nil { DispatchQueue.main.async(execute: fallback) }
             }
@@ -759,6 +780,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         dock.state = showInDock ? .on : .off
         menu.addItem(dock)
         menu.addItem(.separator())
+        menu.addItem(MenuItem(title: "Permissions…") { [weak self] in self?.permissions.show() })
         menu.addItem(MenuItem(title: "Add remote…") { [weak self] in self?.askForRemote() })
         menu.addItem(MenuItem(title: "Edit remotes.json…") { [weak self] in
             guard let self else { return }
