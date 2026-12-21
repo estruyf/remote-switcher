@@ -115,6 +115,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var outsideSince: Date?
     /// Opened with ⌃⌥B or the Dock icon: stays until the pointer has been in and left.
     private var revealedByKey: Date?
+    /// The display the bar belongs on: the one you chose, or else the one it started
+    /// on. It stays set while that display is away (asleep, unplugged), so the bar
+    /// goes back as soon as it returns.
+    private var homeDisplay: String?
+    private var settleWork: DispatchWorkItem?
     private var sidebarOnTop: Bool {
         get { defaults.object(forKey: "sidebarOnTop") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "sidebarOnTop"); applyPanelLevel() }
@@ -138,7 +143,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }, onMenu: { [weak self] event in
             self?.popUpStripMenu(with: event)
         })
-        panel.dock(on: initialScreen(), edge: edge)
+        homeDisplay = savedDisplay()
+        let screen = homeScreen ?? firstScreen()
+        if homeDisplay == nil { homeDisplay = screen.displayUUID }
+        panel.dock(on: screen, edge: edge)
         applyAutoHide(snap: false)
 
         setUpStatusItem()
@@ -167,7 +175,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                object: nil, queue: .main) { [weak self] _ in
-            self?.redock()
+            self?.displaysChanged()
         }
 
         setUpPermissions()
@@ -648,12 +656,25 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Sidebar
 
-    private func initialScreen() -> NSScreen {
-        if let id = defaults.object(forKey: "displayID") as? UInt32,
-           let screen = NSScreen.screens.first(where: { $0.displayID == id }) {
-            return screen
-        }
-        // First launch: the display that holds the remotes now.
+    /// The display chosen in an earlier run. Versions up to 0.3.1 saved its display
+    /// ID, which macOS can give to another display after a reconnect or restart.
+    private func savedDisplay() -> String? {
+        if let uuid = defaults.string(forKey: "displayUUID") { return uuid }
+        guard let id = defaults.object(forKey: "displayID") as? UInt32,
+              let uuid = NSScreen.screens.first(where: { $0.displayID == id })?.displayUUID else { return nil }
+        defaults.set(uuid, forKey: "displayUUID")
+        return uuid
+    }
+
+    /// The bar's own display, or nil while it isn't connected.
+    private var homeScreen: NSScreen? {
+        guard let homeDisplay else { return nil }
+        return NSScreen.screens.first { $0.displayUUID == homeDisplay }
+    }
+
+    /// No display chosen, or it isn't connected at launch: the display that holds the
+    /// remotes now.
+    private func firstScreen() -> NSScreen {
         if let first = windows.windows().first {
             let center = Coordinates.fromAX(first.frame)
             if let screen = NSScreen.screens.first(where: { $0.frame.contains(CGPoint(x: center.midX, y: center.midY)) }) {
@@ -663,22 +684,66 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return NSScreen.main ?? NSScreen.screens[0]
     }
 
+    /// Displays came, went or moved. Waking up, they return one by one, and macOS
+    /// moves windows around while they do: dock right away, and once more when it
+    /// has been quiet for a moment.
+    private func displaysChanged() {
+        redock()
+        settleWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.redock() }
+        settleWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
+    }
+
+    /// Docks the bar on its own display. Only while that one is away does it stay
+    /// where macOS put it. With no display at all (asleep) there's nothing to do.
     private func redock() {
-        let screen = panel.screen ?? initialScreen()
+        guard let screen = homeScreen ?? panel.screen ?? NSScreen.main ?? NSScreen.screens.first else { return }
         panel.dock(on: screen, edge: edge)
         dockStrip()
         if keepInPlace || showAll { snapAll() }
     }
 
+    /// Makes `screen` the bar's display, also after sleep and in later runs.
+    private func setHome(_ screen: NSScreen) {
+        guard let uuid = screen.displayUUID else { return }
+        homeDisplay = uuid
+        defaults.set(uuid, forKey: "displayUUID")
+    }
+
     private func dragPanel(with event: NSEvent) {
+        let before = panel.screen?.displayID
         panel.performDrag(with: event)
         // performDrag returns once the mouse is released: dock to that display.
         let center = CGPoint(x: panel.barFrame.midX, y: panel.barFrame.midY)
-        let screen = NSScreen.screens.first(where: { $0.frame.contains(center) }) ?? panel.screen ?? NSScreen.screens[0]
-        defaults.set(screen.displayID, forKey: "displayID")
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(center) })
+                ?? panel.screen ?? NSScreen.screens.first else { return }
+        // A click on the header, or a drag within the display, chooses nothing: the
+        // bar's own display may just be away.
+        if screen.displayID != before { setHome(screen) }
         panel.dock(on: screen, edge: edge)
         dockStrip()
         if keepInPlace { snapAll() }
+    }
+
+    /// The displays, numbered from left to right (then top to bottom). The one the
+    /// bar is on is ticked.
+    private func displayMenuItem() -> NSMenuItem {
+        let item = NSMenuItem(title: "Display", action: nil, keyEquivalent: "")
+        let menu = NSMenu()
+        for (index, screen) in NSScreen.leftToRight.enumerated() {
+            let uuid = screen.displayUUID
+            let entry = MenuItem(title: "Display \(index + 1): \(screen.modelName)") { [weak self] in
+                // Look it up again: the displays may have changed while the menu was open.
+                guard let self, let screen = NSScreen.screens.first(where: { $0.displayUUID == uuid }) else { return }
+                self.setHome(screen)
+                self.redock()
+            }
+            entry.state = panel.screen?.displayID == screen.displayID ? .on : .off
+            menu.addItem(entry)
+        }
+        item.submenu = menu
+        return item
     }
 
     private func applyPanelLevel() {
@@ -1085,6 +1150,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         position.submenu = positions
         menu.addItem(position)
+        menu.addItem(displayMenuItem())
         let barItem = MenuItem(title: barOff ? "Show bar" : "Hide bar") { [weak self] in self?.toggleSidebar() }
         if !autoHide {
             barItem.keyEquivalent = "b"
@@ -1159,5 +1225,23 @@ final class MenuItem: NSMenuItem {
 extension NSScreen {
     var displayID: UInt32 {
         (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
+    }
+
+    /// Identifies the display itself, across sleep, reconnects and restarts.
+    var displayUUID: String? {
+        guard let uuid = CGDisplayCreateUUIDFromDisplayID(displayID)?.takeRetainedValue() else { return nil }
+        return CFUUIDCreateString(nil, uuid) as String?
+    }
+
+    /// The name without the "(1)" or "(2)" macOS adds to displays of the same model:
+    /// next to the menu's own numbers that would only confuse.
+    var modelName: String {
+        localizedName.replacingOccurrences(of: #" \(\d+\)$"#, with: "", options: .regularExpression)
+    }
+
+    /// The displays as they're arranged in System Settings, left to right, then top
+    /// to bottom.
+    static var leftToRight: [NSScreen] {
+        screens.sorted { ($0.frame.minX, -$0.frame.maxY) < ($1.frame.minX, -$1.frame.maxY) }
     }
 }

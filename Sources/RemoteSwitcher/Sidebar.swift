@@ -129,7 +129,7 @@ final class SidebarPanel: NSPanel {
     /// Focus mode: the whole width (docked left or right) or height (top or bottom)
     /// of the display, with the bar out of the way.
     var fullArea: NSRect {
-        let v = (screen ?? NSScreen.main ?? NSScreen.screens[0]).visibleFrame, g = Self.gap
+        let v = (screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? barFrame, g = Self.gap
         let bar = barFrame
         switch edge {
         case .left, .right: return NSRect(x: v.minX + g, y: bar.minY, width: v.width - 2 * g, height: bar.height)
@@ -142,7 +142,7 @@ final class SidebarPanel: NSPanel {
     /// It runs exactly as far as the bar does: macOS can keep windows below a menu
     /// bar that visibleFrame doesn't report, and the bar's own frame shows that.
     var contentArea: NSRect {
-        let v = (screen ?? NSScreen.main ?? NSScreen.screens[0]).visibleFrame, g = Self.gap
+        let v = (screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? barFrame, g = Self.gap
         let frame = barFrame
         if let t = stripThickness {
             switch edge {

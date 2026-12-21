@@ -187,8 +187,11 @@ Screen Sharing window you open yourself is picked up and added automatically.
   bar icon's menu to get it back sooner.
 - **⌃⌥B** shows or hides the bar (with auto-hide: opens or tucks it away).
 - **Position**: gear menu → *Bar position* → Left, Right, Top or Bottom.
-- **Display**: drag the bar by its header (or its button column at the top or
-  bottom) to another display.
+- **Display**: gear menu → *Display* → Display 1, 2, …, numbered from left to
+  right as arranged in System Settings. Or drag the bar by its header (or its
+  button column at the top or bottom) to another display. The bar remembers its
+  display: when that one goes away (sleep, unplugged) it moves to another, and
+  returns as soon as the display is back.
 
 ## Settings
 
@@ -198,6 +201,7 @@ All in the gear menu in the bar, and the menu bar icon.
 |---|---|---|
 | Show all side by side | Off | Grid of all open remotes instead of a stack (⌃⌥0). |
 | Bar position | Left | Which screen edge the bar docks to. |
+| Display | Where your remotes are | Which display the bar and the remote windows go on. |
 | Keep windows in place | On | Snap a remote window back after it's dragged away. Full-screen windows are left alone. |
 | Fill the whole area | Off | Make windows as large as the area allows. Off keeps each at its remote's natural size, because Screen Sharing never draws a remote larger than that: a bigger window only adds a border. Turn it on with High Performance connections and Dynamic Resolution. |
 | Show previews | On | Live thumbnails in the bar. |
