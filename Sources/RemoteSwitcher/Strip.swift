@@ -7,7 +7,7 @@ import SwiftUI
 /// isn't connected is faded.
 /// Resting on a dot shows a preview of that remote (PeekPanel); clicking it
 /// switches to it without opening the bar. Clicking the strip between dots opens
-/// the bar.
+/// the bar, right-clicking it opens a menu to hide it.
 final class StripPanel: NSPanel {
     /// Across the strip: a dot cell and the padding around it.
     static let thickness: CGFloat = 28
@@ -17,7 +17,11 @@ final class StripPanel: NSPanel {
     static let spacing: CGFloat = 2
     static let padding: CGFloat = 9
 
-    init(model: SidebarModel, onSelect: @escaping (String) -> Void, onOpen: @escaping () -> Void) {
+    private let onMenu: (NSEvent) -> Void
+
+    init(model: SidebarModel, onSelect: @escaping (String) -> Void, onOpen: @escaping () -> Void,
+         onMenu: @escaping (NSEvent) -> Void) {
+        self.onMenu = onMenu
         super.init(contentRect: NSRect(x: 0, y: 0, width: Self.thickness, height: Self.thickness),
                    styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         isFloatingPanel = true
@@ -58,6 +62,15 @@ final class StripPanel: NSPanel {
     }
 
     override var canBecomeKey: Bool { false }
+
+    /// A right-click (or ⌃-click) anywhere on the strip, dots included, is for its menu.
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)) {
+            onMenu(event)
+        } else {
+            super.sendEvent(event)
+        }
+    }
 
     /// The strip itself: the window minus the transparent margin around it.
     var stripFrame: NSRect { frame.insetBy(dx: SidebarPanel.margin, dy: SidebarPanel.margin) }

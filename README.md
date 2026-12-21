@@ -182,6 +182,9 @@ Screen Sharing window you open yourself is picked up and added automatically.
   dots, push the pointer against the screen edge beside it, or press **⌃⌥B** to
   open the bar; it tucks away again when the pointer leaves. Windows keep their
   place: they leave room for the strip, and the bar opens on top of them.
+- **Hide the strip**: right-click it → *Hide until a remote connects*. It comes
+  back when a new remote connects; press **⌃⌥B** or choose *Show bar* in the menu
+  bar icon's menu to get it back sooner.
 - **⌃⌥B** shows or hides the bar (with auto-hide: opens or tucks it away).
 - **Position**: gear menu → *Bar position* → Left, Right, Top or Bottom.
 - **Display**: drag the bar by its header (or its button column at the top or

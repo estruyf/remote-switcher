@@ -105,7 +105,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// While auto-hiding: the bar is tucked away and the strip shows.
     private var barTucked = false
     /// "Hide bar" in the menu: neither the bar nor the strip shows.
-    private var barOff = false
+    private var barOff = false {
+        didSet { if !barOff { hiddenWith = nil } }
+    }
+    /// Hidden from the strip's menu: the remotes that were open then. One that isn't
+    /// among them has just connected, and brings the strip back.
+    private var hiddenWith: Set<String>?
     private var hoverSince: Date?
     private var outsideSince: Date?
     /// Opened with ⌃⌥B or the Dock icon: stays until the pointer has been in and left.
@@ -130,6 +135,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.select(name)
         }, onOpen: { [weak self] in
             self?.reveal(byKey: true)
+        }, onMenu: { [weak self] event in
+            self?.popUpStripMenu(with: event)
         })
         panel.dock(on: initialScreen(), edge: edge)
         applyAutoHide(snap: false)
@@ -270,6 +277,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if !unchecked.isEmpty { reachability.check(unchecked) }
         lastOpen = openNow
+        showStripIfConnected(openNow)
 
         let front = open.first(where: { !$0.minimized })?.name
         // Seeing a remote clears its alert; a closed remote has nothing to report.
@@ -478,6 +486,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func connect(_ remote: RemoteConfig) {
         connecting = (remote.name, Date())
+        hiddenWith?.remove(remote.name)
         refresh()
         let fallback = { [weak self] in
             // No host set: use the address that answered the last check (for example
@@ -686,6 +695,37 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     // MARK: Auto-hide
+
+    private func popUpStripMenu(with event: NSEvent) {
+        guard let view = strip.contentView else { return }
+        peek.hide()
+        peekCandidate = nil
+        let menu = NSMenu()
+        menu.addItem(MenuItem(title: "Hide until a remote connects") { [weak self] in self?.hideUntilConnected() })
+        NSMenu.popUpContextMenu(menu, with: event, for: view)
+    }
+
+    /// Hides the strip until a remote connects; ⌃⌥B or "Show bar" in the menu bar
+    /// icon's menu brings it back sooner.
+    private func hideUntilConnected() {
+        barOff = true
+        hiddenWith = lastOpen
+        applyBarVisibility()
+    }
+
+    /// Compares with the remotes open when it was hidden, not with the last refresh:
+    /// windows can drop out of the list and come back (switching Spaces) without
+    /// a new connection.
+    private func showStripIfConnected(_ open: Set<String>) {
+        guard let known = hiddenWith else { return }
+        if windows.runningApp == nil {
+            hiddenWith = []   // Screen Sharing quit: whatever opens next is new.
+        } else if !open.isSubset(of: known) {
+            barOff = false
+            barTucked = autoHide
+            applyBarVisibility()
+        }
+    }
 
     private func applyAutoHide(snap: Bool = true) {
         panel.stripThickness = autoHide ? StripPanel.thickness : nil
