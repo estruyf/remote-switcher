@@ -60,7 +60,11 @@ final class ScreenSharingWindows {
             guard (copy(element, kAXSubroleAttribute) as String?) == (kAXStandardWindowSubrole as String),
                   let title: String = copy(element, kAXTitleAttribute),
                   let parsed = WindowTitle.parse(title) else { continue }
+            // The connection browser is also a standard window titled after the selected group.
+            let children: [AXUIElement] = copy(element, kAXChildrenAttribute) ?? []
+            guard let screen = children.first(where: { (copy($0, kAXRoleAttribute) as String?) == "AXSharedScreen" }) else { continue }
             let document: String? = copy(element, kAXDocumentAttribute)
+            let windowFrame = frame(of: element) ?? .zero
             result.append(Window(
                 element: element,
                 name: parsed.name,
@@ -68,8 +72,8 @@ final class ScreenSharingWindows {
                 document: document,
                 fullScreen: (copy(element, "AXFullScreen") as Bool?) ?? false,
                 minimized: (copy(element, kAXMinimizedAttribute) as Bool?) ?? false,
-                frame: frame(of: element) ?? .zero,
-                chromeHeight: chromeHeight(of: element)
+                frame: windowFrame,
+                chromeHeight: chromeHeight(of: screen, windowHeight: windowFrame.height)
             ))
             observe(element)
         }
@@ -79,14 +83,11 @@ final class ScreenSharingWindows {
     /// Screen Sharing keeps the remote screen's aspect ratio: the window's height
     /// follows its width. Knowing the chrome above the screen lets a layout pick
     /// sizes the window will accept.
-    private func chromeHeight(of element: AXUIElement) -> CGFloat {
-        let children: [AXUIElement] = copy(element, kAXChildrenAttribute) ?? []
-        guard let window = frame(of: element),
-              let screen = children.first(where: { (copy($0, kAXRoleAttribute) as String?) == "AXSharedScreen" }),
-              let sizeValue: AXValue = copy(screen, kAXSizeAttribute) else { return 52 }
+    private func chromeHeight(of screen: AXUIElement, windowHeight: CGFloat) -> CGFloat {
+        guard let sizeValue: AXValue = copy(screen, kAXSizeAttribute) else { return 52 }
         var size = CGSize.zero
         AXValueGetValue(sizeValue, .cgSize, &size)
-        let chrome = window.height - size.height
+        let chrome = windowHeight - size.height
         return chrome > 0 && chrome < 200 ? chrome : 52
     }
 

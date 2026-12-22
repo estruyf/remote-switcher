@@ -160,8 +160,9 @@ session type (Standard or High Performance) as it does for any new connection.
 If you set a `document` (a `.vncloc` you saved from Screen Sharing), that file is
 opened instead, with the settings saved in it.
 
-**Add remote** (the + in the bar) connects to a new Mac by name or address. Any
-Screen Sharing window you open yourself is picked up and added automatically.
+**Add remote** (the + in the bar) connects to a new Mac by name or address.
+Remote Switcher also adds Macs you connect to directly in Screen Sharing.
+Browsing *All Connections*, *Network* or your own groups doesn't add remotes.
 
 ### Organising
 
