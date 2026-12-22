@@ -203,7 +203,7 @@ All in the gear menu in the bar, and the menu bar icon.
 | Show all side by side | Off | Grid of all open remotes instead of a stack (⌃⌥0). |
 | Bar position | Left | Which screen edge the bar docks to. |
 | Display | Where your remotes are | Which display the bar and the remote windows go on. |
-| Keep windows in place | On | Snap a remote window back after it's dragged away. Full-screen windows are left alone. |
+| Keep windows in place | On | Snap a remote window back after it's dragged away. A window you resize keeps its new size and is only centred again (side by side, until a second remote opens); **Snap all windows now** puts every window back at its own size. Full-screen windows are left alone. |
 | Fill the whole area | Off | Make windows as large as the area allows. Off keeps each at its remote's natural size, because Screen Sharing never draws a remote larger than that: a bigger window only adds a border. Turn it on with High Performance connections and Dynamic Resolution. |
 | Show previews | On | Live thumbnails in the bar. |
 | Accent ring around the active remote | On | The coloured outline around the window you're in. |

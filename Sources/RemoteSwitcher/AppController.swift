@@ -36,6 +36,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// user can be told apart from the window settling into place.
     private var homeFrames: [String: CGRect] = [:]
     private var snapBackWork: [String: DispatchWorkItem] = [:]
+    /// Sizes the user gave a window by resizing it. The window keeps that size and is
+    /// only centred again; side by side, only while it is the one remote in the grid.
+    private var userSizes: [String: CGSize] = [:]
+    /// Remotes whose window moved while a mouse button was down: the user is dragging it.
+    private var draggedByUser: Set<String> = []
     private var snapCounts: [String: (count: Int, since: Date)] = [:]
     private var connecting: (name: String, since: Date)?
     private var timers: [Timer] = []
@@ -258,11 +263,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let openNames = Set(open.map(\.name))
         for name in homeFrames.keys where !openNames.contains(name) { homeFrames[name] = nil }
+        for name in userSizes.keys where !openNames.contains(name) { userSizes[name] = nil }
 
         for window in open where homeFrames[window.name] == nil { learnNaturalSize(window) }
         if showAll {
             // Side by side: a remote opening or closing changes the whole grid.
-            if layoutNames(open) != laidOut { snapAll() }
+            // The grid starts over then, without the sizes given to a remote that was alone.
+            if layoutNames(open) != laidOut {
+                userSizes = [:]
+                snapAll()
+            }
         } else {
             // Snap windows we haven't placed yet: new connections and ones opened outside the app.
             for window in open where homeFrames[window.name] == nil && !window.fullScreen {
@@ -528,14 +538,24 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Where a remote's window goes. Stacked: its natural size, no larger than the
     /// area, centred in it (or the whole area when filling or while the size is
-    /// unknown). Side by side: its cell in the grid of open remotes.
+    /// unknown). Side by side: its cell in the grid of open remotes. A size the user
+    /// gave the window by resizing it wins, side by side only while it is alone.
     private func targetFrame(for name: String, open: [ScreenSharingWindows.Window]? = nil) -> CGRect {
         let open = open ?? windows.windows()
         // Focus mode stacks them all in the full area, the front one on top.
         if showAll && !focusMode {
             return gridFrames(layoutNames(open), open: open)[name] ?? area
         }
+        if let size = userSizes[name] { return centre(size, in: area) }
         return fit(name, in: area, open: open)
+    }
+
+    /// A size the user chose, centred in `rect`, made smaller (keeping its shape) if it doesn't fit.
+    private func centre(_ size: CGSize, in rect: CGRect) -> CGRect {
+        let scale = min(1, rect.width / size.width, rect.height / size.height)
+        let width = (size.width * scale).rounded(.down), height = (size.height * scale).rounded(.down)
+        return CGRect(x: (rect.midX - width / 2).rounded(), y: (rect.midY - height / 2).rounded(),
+                      width: width, height: height)
     }
 
     /// The largest window Screen Sharing accepts inside `rect`, centred in it. The
@@ -590,7 +610,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let x = area.minX + (area.width - rowWidth) / 2 + CGFloat(column) * (size.width + gap)
             let y = area.minY + CGFloat(row) * (size.height + gap)
             let cellRect = CGRect(x: x, y: y, width: size.width, height: size.height)
-            frames[name] = fit(name, in: cellRect, open: open)
+            // A remote alone in the grid keeps a size the user gave it.
+            let userSize = count == 1 ? userSizes[name] : nil
+            frames[name] = userSize.map { centre($0, in: cellRect) } ?? fit(name, in: cellRect, open: open)
         }
         return frames
     }
@@ -626,8 +648,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// A remote window moved. Once the user lets go, put it back, unless it is
     /// full screen or keeps refusing (a window that resizes itself each time).
+    /// A window the user resized keeps its new size and is only centred again.
     private func scheduleSnapBack(_ name: String) {
         guard keepInPlace, homeFrames[name] != nil else { return }
+        if NSEvent.pressedMouseButtons != 0 { draggedByUser.insert(name) }
         snapBackWork[name]?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
@@ -635,10 +659,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.scheduleSnapBack(name)
                 return
             }
+            let byUser = self.draggedByUser.remove(name) != nil
             guard let window = self.windows.windows().first(where: { $0.name == name }),
                   !window.fullScreen, !window.minimized,
-                  let home = self.homeFrames[name],
-                  !Self.close(window.frame, home) else { return }
+                  let home = self.homeFrames[name] else { return }
+            guard !Self.close(window.frame, home) else { return }
+            let resized = abs(window.frame.width - home.width) >= 3 || abs(window.frame.height - home.height) >= 3
+            if byUser && resized {
+                self.userSizes[name] = window.frame.size
+                self.snap(window)
+                return
+            }
             var entry = self.snapCounts[name] ?? (0, Date())
             if Date().timeIntervalSince(entry.since) > 5 { entry = (0, Date()) }
             entry.count += 1
@@ -1160,7 +1191,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let autoHideItem = MenuItem(title: "Auto-hide bar") { [weak self] in self?.autoHide.toggle() }
         autoHideItem.state = autoHide ? .on : .off
         menu.addItem(autoHideItem)
-        menu.addItem(MenuItem(title: "Snap all windows now") { [weak self] in self?.snapAll() })
+        // Also back to each remote's own size, undoing resizes.
+        menu.addItem(MenuItem(title: "Snap all windows now") { [weak self] in
+            self?.userSizes = [:]
+            self?.snapAll()
+        })
         let keep = MenuItem(title: "Keep windows in place") { [weak self] in
             guard let self else { return }
             self.keepInPlace.toggle()
@@ -1171,6 +1206,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let fill = MenuItem(title: "Fill the whole area") { [weak self] in
             guard let self else { return }
             self.fillArea.toggle()
+            self.userSizes = [:]
             self.snapAll()
         }
         fill.state = fillArea ? .on : .off
