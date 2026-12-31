@@ -39,7 +39,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Sizes the user gave a window by resizing it. The window keeps that size and is
     /// only centred again; side by side, only while it is the one remote in the grid.
     private var userSizes: [String: CGSize] = [:]
-    /// Remotes whose window moved while a mouse button was down: the user is dragging it.
+    /// Remotes whose window the user is moving or resizing: it moved while a mouse
+    /// button was down, or right after a click on its title bar (a double-click zooms it).
     private var draggedByUser: Set<String> = []
     private var snapCounts: [String: (count: Int, since: Date)] = [:]
     private var connecting: (name: String, since: Date)?
@@ -651,7 +652,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// A window the user resized keeps its new size and is only centred again.
     private func scheduleSnapBack(_ name: String) {
         guard keepInPlace, homeFrames[name] != nil else { return }
-        if NSEvent.pressedMouseButtons != 0 { draggedByUser.insert(name) }
+        if NSEvent.pressedMouseButtons != 0 || titleBarJustClicked(name) { draggedByUser.insert(name) }
         snapBackWork[name]?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
@@ -679,6 +680,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         snapBackWork[name] = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+    }
+
+    /// Whether the mouse was just released on the window's title bar. A double-click
+    /// there zooms the window only after the button is up again.
+    private func titleBarJustClicked(_ name: String) -> Bool {
+        guard let home = homeFrames[name],
+              CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseUp) < 0.6 else { return false }
+        let mouse = NSEvent.mouseLocation
+        let titleBar = CGRect(x: home.minX, y: home.minY, width: home.width, height: 52)
+        return titleBar.contains(CGPoint(x: mouse.x, y: Coordinates.mainHeight - mouse.y))
     }
 
     private static func close(_ a: CGRect, _ b: CGRect) -> Bool {
