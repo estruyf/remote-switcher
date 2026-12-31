@@ -88,6 +88,15 @@ macOS blocks it: open it once, then go to System Settings → Privacy & Security
 and click **Open Anyway**. (Or run
 `xattr -dr com.apple.quarantine "/Applications/Remote Switcher.app"`.)
 
+### Updates
+
+The top of the menu (the gear in the bar, or the menu bar icon) shows the version
+you have. **Check for updates…** below it looks for a newer release on GitHub and,
+if you choose *Install and Relaunch*, downloads it, checks that it's signed with
+the same Developer ID, replaces the app and restarts it. Your remotes, settings
+and permissions are kept. It only contacts GitHub when you choose it. Versions up
+to 0.3.5 don't have this yet: update those by downloading the new version once.
+
 ## Build and run
 
 ```sh
@@ -186,6 +195,10 @@ Browsing *All Connections*, *Network* or your own groups doesn't add remotes.
 - **Hide the strip**: right-click it → *Hide until a remote connects*. It comes
   back when a new remote connects; press **⌃⌥B** or choose *Show bar* in the menu
   bar icon's menu to get it back sooner.
+- **Hide when nothing is connected**: gear menu, or right-click the strip →
+  *Hide when no remote is connected*. The bar and the strip disappear after the
+  last remote disconnects and return whenever one connects. To connect from the
+  bar in the meantime, press **⌃⌥B** or choose *Show bar*.
 - **⌃⌥B** shows or hides the bar (with auto-hide: opens or tucks it away).
 - **Position**: gear menu → *Bar position* → Left, Right, Top or Bottom.
 - **Display**: gear menu → *Display* → Display 1, 2, …, numbered from left to
@@ -209,6 +222,7 @@ All in the gear menu in the bar, and the menu bar icon.
 | Accent ring around the active remote | On | The coloured outline around the window you're in. |
 | Activity alerts | On | Pulse remotes whose screen changed. Uses the same captures as the previews; with both off, nothing is captured. |
 | Auto-hide bar | Off | Tuck the bar away into a strip of dots at its edge (see below). |
+| Hide when no remote is connected | Off | Show the bar (or its strip) only while a remote is connected or connecting. |
 | Keep bar on top | On | Float the bar above other apps' windows. |
 | Show in Dock | Off | Also show the app in the Dock, with a Dock menu, an activity badge and a menu bar while it's active. |
 
@@ -310,6 +324,7 @@ Sources/RemoteSwitcher/
   Switcher.swift        the Exposé-style switcher
   Reachability.swift    the online check
   HotKeys.swift         ⌃⌥ shortcuts
+  Updater.swift         finds, checks and installs a new release
 Scripts/
   build_app.sh          build, bundle, sign, install, run, release
   make-icon.swift       draws the app icon (redrawn by the build when it changes)

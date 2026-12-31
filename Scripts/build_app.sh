@@ -33,7 +33,7 @@ cd "$(dirname "$0")/.."
 APP_NAME="Remote Switcher"
 EXECUTABLE="RemoteSwitcher"
 BUNDLE_ID="dev.eliostruyf.RemoteSwitcher"
-VERSION="${VERSION:-0.3.5}"
+VERSION="${VERSION:-0.3.6}"
 BUILD_NUMBER="${BUILD_NUMBER:-$(date +%Y%m%d%H%M)}"
 NOTARY_PROFILE="${NOTARY_PROFILE:-remoteswitcher}"
 DIST="dist"
@@ -67,6 +67,17 @@ if [ "$RELEASE" = 1 ] && [[ "$IDENTITY" != "Developer ID Application:"* ]]; then
   echo "A release needs a Developer ID Application certificate (set CODESIGN_IDENTITY)." >&2
   exit 1
 fi
+
+# A renewed certificate has the same name as the old one, and codesign refuses a name
+# that matches two. Sign with the hash of the one that's valid longest.
+SIGN_WITH="$IDENTITY"
+latest=0
+for hash in $(printf '%s\n' "$identities" | grep -F "\"$IDENTITY\"" | awk '{print $2}' | sort -u); do
+  ends="$(security find-certificate -a -c "$IDENTITY" -Z -p | awk -v h="$hash" '/^SHA-1 hash:/{on=($3==h)} on && !/^SHA-/' \
+    | /usr/bin/openssl x509 -noout -enddate | cut -d= -f2)"
+  ends="$(LC_ALL=C date -j -u -f '%b %e %T %Y GMT' "$ends" +%s)"
+  if [ "$ends" -gt "$latest" ]; then latest="$ends"; SIGN_WITH="$hash"; fi
+done
 
 if [ "$RELEASE" = 1 ]; then
   # Asking SwiftPM for both slices at once (--arch arm64 --arch x86_64) writes the
@@ -115,10 +126,10 @@ elif [ "$RELEASE" = 1 ]; then
   # needs no entitlements: Accessibility, Screen Recording and Local Network are
   # permissions the user grants, not entitlements.
   echo "==> Signing with $IDENTITY (hardened runtime)"
-  codesign --force --timestamp --options runtime --sign "$IDENTITY" "$APP"
+  codesign --force --timestamp --options runtime --sign "$SIGN_WITH" "$APP"
 else
   echo "==> Signing with $IDENTITY"
-  codesign --force --sign "$IDENTITY" "$APP"
+  codesign --force --sign "$SIGN_WITH" "$APP"
 fi
 codesign --verify --strict "$APP"
 

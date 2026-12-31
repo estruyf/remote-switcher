@@ -20,6 +20,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let switcher = Switcher()
     private let permissions = PermissionsWindow()
     private let peek = PeekPanel()
+    private let updater = Updater()
     /// The dot the pointer is on, and since when, before its preview shows.
     private var peekCandidate: (name: String, since: Date)?
     /// Focus mode (⌃⌥F): the remote in front gets the whole display and the bar
@@ -117,6 +118,24 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Hidden from the strip's menu: the remotes that were open then. One that isn't
     /// among them has just connected, and brings the strip back.
     private var hiddenWith: Set<String>?
+    /// On: the bar and the strip only show while a remote is connected or connecting.
+    private var hideWhenIdle: Bool {
+        get { defaults.bool(forKey: "hideWhenIdle") }
+        set {
+            defaults.set(newValue, forKey: "hideWhenIdle")
+            shownWhileIdle = false
+            barTucked = autoHide
+            applyBarVisibility()
+        }
+    }
+    /// No remote is connected or connecting, and since when that has been so.
+    private var idle = false
+    private var idleSince: Date?
+    /// Brought back by hand while idle, to connect to a remote: until it tucks away,
+    /// is hidden again, or a remote connects.
+    private var shownWhileIdle = false
+    private var hiddenForIdle: Bool { hideWhenIdle && idle && !shownWhileIdle }
+    private var barHidden: Bool { barOff || hiddenForIdle }
     private var hoverSince: Date?
     private var outsideSince: Date?
     /// Opened with ⌃⌥B or the Dock icon: stays until the pointer has been in and left.
@@ -179,11 +198,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                                           object: nil, queue: .main) { [weak self] _ in
             self?.refresh()
         }
+        // Remotes on another Space aren't listed: look again as soon as you're back.
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification,
+                                                          object: nil, queue: .main) { [weak self] _ in
+            self?.refresh()
+        }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                object: nil, queue: .main) { [weak self] _ in
             self?.displaysChanged()
         }
 
+        updater.relaunch = { Previews.relaunch() }
         setUpPermissions()
         // First launch, or Accessibility (which everything else needs) is off.
         if !AXIsProcessTrusted() || !defaults.bool(forKey: "setupShown") { permissions.show() }
@@ -297,6 +322,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !unchecked.isEmpty { reachability.check(unchecked) }
         lastOpen = openNow
         showStripIfConnected(openNow)
+        updateIdle(openNow)
 
         let front = open.first(where: { !$0.minimized })?.name
         // Seeing a remote clears its alert; a closed remote has nothing to report.
@@ -437,8 +463,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Clicking the Dock icon goes back to the remotes: the bar comes back if it was
     /// hidden and the remote in front gets the keyboard.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        barOff = false
-        if autoHide { reveal(byKey: true) } else { applyBarVisibility() }
+        if barHidden { unhideBar() }
+        if autoHide { reveal(byKey: true) }
         if let front = windows.windows().first(where: { !$0.minimized }) { windows.raise(front.element) }
         return false
     }
@@ -470,6 +496,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let appMenu = NSMenu(title: "Remote Switcher")
         appMenu.addItem(withTitle: "About Remote Switcher",
                         action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(MenuItem(title: "Check for updates…") { [weak self] in self?.updater.check() })
         appMenu.addItem(.separator())
         appMenu.addItem(MenuItem(title: "Permissions…") { [weak self] in self?.permissions.show() })
         appMenu.addItem(.separator())
@@ -796,8 +823,22 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func toggleSidebar() {
-        barOff.toggle()
-        if !barOff && autoHide { barTucked = true }
+        if barHidden {
+            unhideBar()
+            // The strip would have nothing to show: open the bar, to connect from.
+            if shownWhileIdle && autoHide { reveal(byKey: true) }
+        } else {
+            // Shown while idle, it goes back to waiting for a connection.
+            if shownWhileIdle { shownWhileIdle = false } else { barOff = true }
+            applyBarVisibility()
+        }
+    }
+
+    /// Brings back the bar (or its strip), whatever it was hidden for.
+    private func unhideBar() {
+        barOff = false
+        shownWhileIdle = hideWhenIdle && idle
+        if autoHide { barTucked = true }
         applyBarVisibility()
     }
 
@@ -809,7 +850,35 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         peekCandidate = nil
         let menu = NSMenu()
         menu.addItem(MenuItem(title: "Hide until a remote connects") { [weak self] in self?.hideUntilConnected() })
+        menu.addItem(hideWhenIdleMenuItem())
         NSMenu.popUpContextMenu(menu, with: event, for: view)
+    }
+
+    private func hideWhenIdleMenuItem() -> NSMenuItem {
+        let item = MenuItem(title: "Hide when no remote is connected") { [weak self] in self?.hideWhenIdle.toggle() }
+        item.state = hideWhenIdle ? .on : .off
+        return item
+    }
+
+    /// Hides the bar once the last remote has disconnected, and brings it back when
+    /// one connects (see `hideWhenIdle`).
+    private func updateIdle(_ open: Set<String>) {
+        // Without Accessibility no window is ever listed, and the bar says so.
+        if open.isEmpty && connecting == nil && AXIsProcessTrusted() {
+            idleSince = idleSince ?? Date()
+        } else {
+            idleSince = nil
+        }
+        // The list can come back empty for a moment, so wait for a second look.
+        let nowIdle = idleSince.map { Date().timeIntervalSince($0) >= 1 } ?? false
+        guard nowIdle != idle else { return }
+        let wasHidden = barHidden
+        idle = nowIdle
+        // An open auto-hiding bar tucks away by itself when the pointer leaves.
+        shownWhileIdle = hideWhenIdle && idle && !barOff && autoHide && !barTucked
+        guard barHidden != wasHidden else { return }
+        barTucked = autoHide
+        applyBarVisibility()
     }
 
     /// Hides the strip until a remote connects; ⌃⌥B or "Show bar" in the menu bar
@@ -850,7 +919,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Shows the bar, the strip or neither, without animating.
     private func applyBarVisibility() {
         peek.hide()
-        if barOff || focusMode {
+        if barHidden || focusMode {
             panel.orderOut(nil)
             strip.orderOut(nil)
         } else if autoHide && barTucked {
@@ -870,7 +939,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func barShortcut() {
         if focusMode { toggleFocus(); return }
         guard autoHide else { toggleSidebar(); return }
-        if barOff { barOff = false; barTucked = true; applyBarVisibility() }
+        if barHidden { unhideBar() }
         if barTucked { reveal(byKey: true) } else { tuck() }
     }
 
@@ -896,15 +965,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         barTucked = true
         hoverSince = nil
         revealedByKey = nil
-        strip.orderFrontRegardless()
-        strip.ignoresMouseEvents = false
+        shownWhileIdle = false
+        let hidden = barHidden
+        if !hidden { strip.orderFrontRegardless() }
+        strip.ignoresMouseEvents = hidden
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = 0.22
             panel.animator().alphaValue = 0
-            strip.animator().alphaValue = 1
+            strip.animator().alphaValue = hidden ? 0 : 1
         }, completionHandler: { [weak self] in
             guard let self, self.barTucked else { return }
             self.panel.orderOut(nil)
+            if self.barHidden { self.strip.orderOut(nil) }
         })
     }
 
@@ -913,7 +985,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// (0.15 s), and tucks the bar away 0.6 s after the pointer leaves it. Timers
     /// don't fire while a menu or dialog is open, so the bar stays for those.
     private func autoHideTick() {
-        guard autoHide, !barOff, !focusMode, let screen = panel.screen else { return }
+        guard autoHide, !barHidden, !focusMode, let screen = panel.screen else { return }
         let mouse = NSEvent.mouseLocation
         let buttonDown = NSEvent.pressedMouseButtons != 0
         if barTucked {
@@ -1151,8 +1223,24 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    private func headerMenuItem() -> NSMenuItem {
+        let item = NSMenuItem()
+        let view = NSHostingView(rootView: MenuHeader())
+        view.frame.size = view.fittingSize
+        item.view = view
+        return item
+    }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
+        // The menu bar's Remotes menu sits next to the app menu, which has these already.
+        if menu.supermenu == nil {
+            menu.addItem(headerMenuItem())
+            let update = MenuItem(title: updater.menuTitle) { [weak self] in self?.updater.check() }
+            if updater.state != .idle { update.action = nil }
+            menu.addItem(update)
+            menu.addItem(.separator())
+        }
         for (index, item) in model.items.enumerated() {
             let entry = MenuItem(title: item.title) { [weak self] in self?.select(item.name) }
             entry.state = item.isFront ? .on : .off
@@ -1193,7 +1281,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         position.submenu = positions
         menu.addItem(position)
         menu.addItem(displayMenuItem())
-        let barItem = MenuItem(title: barOff ? "Show bar" : "Hide bar") { [weak self] in self?.toggleSidebar() }
+        let barItem = MenuItem(title: barHidden ? "Show bar" : "Hide bar") { [weak self] in self?.toggleSidebar() }
         if !autoHide {
             barItem.keyEquivalent = "b"
             barItem.keyEquivalentModifierMask = [.control, .option]
@@ -1202,6 +1290,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let autoHideItem = MenuItem(title: "Auto-hide bar") { [weak self] in self?.autoHide.toggle() }
         autoHideItem.state = autoHide ? .on : .off
         menu.addItem(autoHideItem)
+        menu.addItem(hideWhenIdleMenuItem())
         // Also back to each remote's own size, undoing resizes.
         menu.addItem(MenuItem(title: "Snap all windows now") { [weak self] in
             self?.userSizes = [:]
@@ -1251,6 +1340,22 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         })
         menu.addItem(.separator())
         menu.addItem(MenuItem(title: "Quit Remote Switcher") { NSApp.terminate(nil) })
+    }
+}
+
+/// The top of the menu: which app this is, and its version.
+private struct MenuHeader: View {
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 32, height: 32)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Remote Switcher").font(.system(size: 13, weight: .semibold))
+                Text("Version \(Updater.currentVersion)").font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+        .accessibilityElement(children: .combine)
     }
 }
 
