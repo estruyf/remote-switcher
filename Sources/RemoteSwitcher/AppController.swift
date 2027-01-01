@@ -43,6 +43,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Remotes whose window the user is moving or resizing: it moved while a mouse
     /// button was down, or right after a click on its title bar (a double-click zooms it).
     private var draggedByUser: Set<String> = []
+    /// The last click in another app: where (Accessibility coordinates), when it was
+    /// released, and whether it was a double-click.
+    private var lastClick: (point: CGPoint, time: TimeInterval, double: Bool)?
     private var snapCounts: [String: (count: Int, since: Date)] = [:]
     private var connecting: (name: String, since: Date)?
     private var timers: [Timer] = []
@@ -186,6 +189,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         windows.onChange = { [weak self] in self?.refresh() }
+        NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { [weak self] event in
+            let mouse = event.cgEvent?.location
+                ?? CGPoint(x: NSEvent.mouseLocation.x, y: Coordinates.mainHeight - NSEvent.mouseLocation.y)
+            self?.lastClick = (mouse, event.timestamp, event.clickCount >= 2)
+        }
         windows.onMoved = { [weak self] name in
             self?.scheduleSnapBack(name)
             self?.updateRing()
@@ -679,7 +687,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// A window the user resized keeps its new size and is only centred again.
     private func scheduleSnapBack(_ name: String) {
         guard keepInPlace, homeFrames[name] != nil else { return }
-        if NSEvent.pressedMouseButtons != 0 || titleBarJustClicked(name) { draggedByUser.insert(name) }
+        let moved = ProcessInfo.processInfo.systemUptime
+        if NSEvent.pressedMouseButtons != 0 || titleBarClicked(name, before: moved) { draggedByUser.insert(name) }
         snapBackWork[name]?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
@@ -687,13 +696,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.scheduleSnapBack(name)
                 return
             }
-            let byUser = self.draggedByUser.remove(name) != nil
+            // Checked again: the move can be reported before the click that caused it.
+            let clicked = self.titleBarClicked(name, before: moved)
+            let byUser = self.draggedByUser.remove(name) != nil || clicked
             guard let window = self.windows.windows().first(where: { $0.name == name }),
                   !window.fullScreen, !window.minimized,
                   let home = self.homeFrames[name] else { return }
             guard !Self.close(window.frame, home) else { return }
             let resized = abs(window.frame.width - home.width) >= 3 || abs(window.frame.height - home.height) >= 3
             if byUser && resized {
+                // Used up: the moves that placing the window causes aren't the user's.
+                self.lastClick = nil
                 self.userSizes[name] = window.frame.size
                 self.snap(window)
                 return
@@ -709,14 +722,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
     }
 
-    /// Whether the mouse was just released on the window's title bar. A double-click
-    /// there zooms the window only after the button is up again.
-    private func titleBarJustClicked(_ name: String) -> Bool {
-        guard let home = homeFrames[name],
-              CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseUp) < 0.6 else { return false }
-        let mouse = NSEvent.mouseLocation
-        let titleBar = CGRect(x: home.minX, y: home.minY, width: home.width, height: 52)
-        return titleBar.contains(CGPoint(x: mouse.x, y: Coordinates.mainHeight - mouse.y))
+    /// Whether a click on the window's title bar came just before it moved at `time`.
+    /// A double-click there zooms the window after the button is up again, and the
+    /// move is only reported once the animation is done and the remote is redrawn,
+    /// which can take a second or more: a double-click counts for longer.
+    private func titleBarClicked(_ name: String, before time: TimeInterval) -> Bool {
+        guard let home = homeFrames[name], let click = lastClick,
+              time - click.time < (click.double ? 3 : 0.6) else { return false }
+        return CGRect(x: home.minX, y: home.minY, width: home.width, height: 52).contains(click.point)
     }
 
     private static func close(_ a: CGRect, _ b: CGRect) -> Bool {
